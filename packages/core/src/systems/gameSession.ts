@@ -10,7 +10,9 @@ import { getRegionDef, REGIONS } from '../data/regions.js';
 import { getSellUnitPrice, REGION_SHOPS, rollWanderingMerchant } from '../data/shops.js';
 import { getSkillDef } from '../data/skills.js';
 import { ALL_STAGES, getStageDef } from '../data/stages.js';
-import { getUnitTemplate, UNIT_TEMPLATES } from '../data/units.js';
+import { STORY_SCENES } from '../data/story.js';
+import { getTowerFloorDef } from '../data/tower.js';
+import { getUnitTemplate } from '../data/units.js';
 import type {
   BattleReward,
   EquipSlot,
@@ -26,9 +28,11 @@ import type {
   SkillMasteryTier,
 } from '../types/index.js';
 import { evaluateListingFraud } from './fraudDetector.js';
+import { CURRENT_SAVE_VERSION, migrateSaveState, normalizeRosterUnit } from './saveMigration.js';
+import { getMaxActiveSkillSlots } from './statPipeline.js';
 import { deepClone } from '../utils/clone.js';
 
-export const SAVE_SCHEMA_VERSION = 3;
+export const SAVE_SCHEMA_VERSION = CURRENT_SAVE_VERSION;
 export const MAX_PARTY_SIZE = 4;
 
 let uidCounter = 1;
@@ -37,39 +41,13 @@ function nextUid(prefix: string): string {
   return `${prefix}_${Date.now()}_${uidCounter}`;
 }
 
+/** 阶梯二次经验曲线：前期流畅、中后期更有厚重成长节奏，避免一小时速通 */
 export function calcMaxExpForLevel(level: number): number {
-  return 80 + (level - 1) * 65;
+  const step = Math.max(0, level - 1);
+  return 120 + step * 95 + step * step * 18;
 }
 
-/** 规范化单个角色存档字段：向后兼容老存档，自动迁移 5 槽位装备与品质/洗髓灵气 */
-export function normalizeRosterUnit(raw: RosterUnit): RosterUnit {
-  const unit = deepClone(raw);
-  const eq: Partial<Record<EquipSlot, string>> = { ...(unit.equipment ?? {}) };
-  if (!eq.weapon && unit.weaponId) eq.weapon = unit.weaponId;
-  if (!eq.armor && unit.armorId) eq.armor = unit.armorId;
-  unit.equipment = eq;
-  unit.weaponId = eq.weapon;
-  unit.armorId = eq.armor;
-
-  if (!unit.quality) {
-    if (unit.isHero) {
-      unit.quality = 'fine';
-    } else {
-      const tpl = UNIT_TEMPLATES[unit.templateId];
-      unit.quality = tpl?.defaultQuality ?? 'common';
-    }
-  }
-  if (typeof unit.refinementLuck !== 'number' || Number.isNaN(unit.refinementLuck)) {
-    unit.refinementLuck = 0;
-  }
-  unit.skillMastery = unit.skillMastery && typeof unit.skillMastery === 'object' ? unit.skillMastery : {};
-  for (const sid of unit.skillIds) {
-    if (!unit.skillMastery[sid]) {
-      unit.skillMastery[sid] = { tier: 1, proficiency: 0 };
-    }
-  }
-  return unit;
-}
+export { normalizeRosterUnit };
 
 /** 根据随从模板实例化一名可养成角色 */
 export function instantiateFollower(
@@ -168,32 +146,56 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     completedQuestIds: [],
     questStats: {
       stageClearCounts: {},
+      stageDefeatCounts: {},
       totalCaptures: 0,
       totalRefineUpgrades: 0,
+    },
+    reputation: {
+      benevolence: 0,
+      prestige: 0,
+      wisdom: 0,
+    },
+    tower: {
+      highestFloor: 0,
+      claimedMilestones: [],
     },
     flags: {
       prologueCompleted: false,
       mentorAdopted: false,
+      strangerGiftTriggered: false,
       scamMerchantExposed: false,
       chapterOneCleared: false,
+      storyChoices: {},
     },
     titles: ['初出茅庐'],
     claimedLetterIds: [],
     marketListings: generateMarketListings(getItemPriceMap(), 0, true),
     marketRefreshCount: 0,
+    wanderingMerchant: null,
   };
 }
 
-/** 序章拜师礼成：游侠师父赠送两名绿林盗贼随从并直接编入出战队列 */
-export function completePrologueAndAdopt(prev: GameState): GameState {
+/** 完成序章《乱世初启》：玩家孤身启程（不再强制白送双盗贼，保留新手村隐藏奇遇的感动） */
+export function completePrologueOnly(prev: GameState): GameState {
   const state = deepClone(prev);
-  if (state.flags.mentorAdopted) {
-    state.flags.prologueCompleted = true;
+  state.flags.prologueCompleted = true;
+  state.updatedAt = Date.now();
+  return state;
+}
+
+/**
+ * 新手村隐藏奇遇《陌路赠贼》：
+ * 在城郊「官道破贼」接连落败 2 次后触发，无名侠客赠予双盗贼后转身消失在人群中，
+ * 同时帮队伍休整回满状态，方便少侠立刻带着双盗贼杀回去雪耻！
+ */
+export function triggerStrangerGiftEvent(prev: GameState): GameState {
+  const state = deepClone(prev);
+  if (state.flags.strangerGiftTriggered) {
     return state;
   }
 
-  const thiefA = instantiateFollower('bandit_alpha', 1, '游侠师父赠予');
-  const thiefB = instantiateFollower('bandit_beta', 1, '游侠师父赠予');
+  const thiefA = instantiateFollower('bandit_alpha', 1, '无名侠客相赠');
+  const thiefB = instantiateFollower('bandit_beta', 1, '无名侠客相赠');
 
   state.roster.push(thiefA, thiefB);
   for (const follower of [thiefA, thiefB]) {
@@ -202,13 +204,104 @@ export function completePrologueAndAdopt(prev: GameState): GameState {
     }
   }
 
-  state.flags.prologueCompleted = true;
+  for (const unit of state.roster) {
+    const stats = computeRosterUnitStats(unit);
+    unit.hp = stats.maxHp;
+    unit.mp = stats.maxMp;
+  }
+
+  state.flags.strangerGiftTriggered = true;
   state.flags.mentorAdopted = true;
-  if (!state.titles.includes('游侠门徒')) {
-    state.titles.push('游侠门徒');
+  if (!state.titles.includes('陌路恩情')) {
+    state.titles.push('陌路恩情');
   }
   state.updatedAt = Date.now();
   return state;
+}
+
+/** 记录关卡战败次数，并判断是否触发新手村【无名侠客赠双盗贼】隐藏奇遇 */
+export function recordStageDefeat(
+  prev: GameState,
+  stageId: string,
+): { state: GameState; triggeredStrangerGift: boolean } {
+  const state = deepClone(prev);
+  state.questStats = state.questStats ?? {
+    stageClearCounts: {},
+    stageDefeatCounts: {},
+    totalCaptures: 0,
+    totalRefineUpgrades: 0,
+  };
+  state.questStats.stageDefeatCounts = state.questStats.stageDefeatCounts ?? {};
+  const nextCount = (state.questStats.stageDefeatCounts[stageId] ?? 0) + 1;
+  state.questStats.stageDefeatCounts[stageId] = nextCount;
+  state.updatedAt = Date.now();
+
+  const shouldTrigger =
+    stageId === 'ch1_stage1' && nextCount >= 2 && !state.flags.strangerGiftTriggered;
+
+  if (shouldTrigger) {
+    return { state: triggerStrangerGiftEvent(state), triggeredStrangerGift: true };
+  }
+  return { state, triggeredStrangerGift: false };
+}
+
+/** 应用剧情分支选项：记录性格声望（仁义/威望/智谋）、写入 storyChoices 并发放差异奖励 */
+export function applyStoryChoice(
+  prev: GameState,
+  sceneId: string,
+  optionId: string,
+): { state: GameState; ok: boolean; epilogueText?: string; message: string } {
+  const state = deepClone(prev);
+  const scene = STORY_SCENES[sceneId];
+  const choice = scene?.choice;
+  if (!choice) {
+    return { state, ok: false, message: '该剧情没有可选分支。' };
+  }
+  const option = choice.options.find((o) => o.id === optionId);
+  if (!option) {
+    return { state, ok: false, message: '无效的剧情分支选项。' };
+  }
+
+  state.flags.storyChoices = state.flags.storyChoices ?? {};
+  // 同一剧情分支仅发一次奖励，重温剧情不会刷物资
+  if (state.flags.storyChoices[choice.choiceKey]) {
+    return {
+      state,
+      ok: true,
+      epilogueText: option.epilogueText,
+      message: '已重温这段江湖抉择。',
+    };
+  }
+
+  state.flags.storyChoices[choice.choiceKey] = option.id;
+  state.reputation = state.reputation ?? { benevolence: 0, prestige: 0, wisdom: 0 };
+  if (option.reputationDelta) {
+    state.reputation.benevolence += option.reputationDelta.benevolence ?? 0;
+    state.reputation.prestige += option.reputationDelta.prestige ?? 0;
+    state.reputation.wisdom += option.reputationDelta.wisdom ?? 0;
+  }
+  if (option.rewardGold) {
+    state.gold += option.rewardGold;
+  }
+  for (const reward of option.rewardItems ?? []) {
+    state.inventory[reward.itemId] = (state.inventory[reward.itemId] ?? 0) + reward.quantity;
+  }
+  if (option.rewardTitle && !state.titles.includes(option.rewardTitle)) {
+    state.titles.push(option.rewardTitle);
+  }
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    epilogueText: option.epilogueText,
+    message: `抉择已铭记：【${option.label}】！`,
+  };
+}
+
+/** 保持旧 API 兼容导出（内部改为调用无名侠客赠双贼逻辑） */
+export function completePrologueAndAdopt(prev: GameState): GameState {
+  const withPrologue = completePrologueOnly(prev);
+  return triggerStrangerGiftEvent(withPrologue);
 }
 
 /** 驿馆免费休整：全员回复满血满蓝 */
@@ -396,28 +489,45 @@ export function refineUnitQuality(
   };
 }
 
-/** 在驿馆研习技能书，自由拓展角色策略组合 */
+/** 在驿馆研习技能书：凡品~无双最多携带 3 个主动绝技，神品解锁第 4 槽；槽满时支持指定替换旧技能 */
 export function learnSkillBook(
   prev: GameState,
   uid: string,
   itemId: string,
-): { state: GameState; message: string } {
+  replaceSkillId?: string,
+): { state: GameState; ok: boolean; message: string } {
   const state = deepClone(prev);
   const unit = state.roster.find((u) => u.uid === uid);
-  if (!unit) return { state, message: '未找到目标角色' };
+  if (!unit) return { state, ok: false, message: '未找到目标角色' };
 
   const count = state.inventory[itemId] ?? 0;
-  if (count <= 0) return { state, message: '背包中暂无该技能书' };
+  if (count <= 0) return { state, ok: false, message: '背包中暂无该技能书' };
 
   const item = getItemDef(itemId);
   if (item.category !== 'skill_book' || !item.teachesSkillId) {
-    return { state, message: '该物品不是可研习的技能书' };
+    return { state, ok: false, message: '该物品不是可研习的技能书' };
   }
   if (unit.skillIds.includes(item.teachesSkillId)) {
-    return { state, message: `【${unit.name}】已经掌握该技能，无需重复学习。` };
+    return { state, ok: false, message: `【${unit.name}】已经掌握该技能，无需重复学习。` };
   }
 
-  unit.skillIds.push(item.teachesSkillId);
+  const activeSkills = unit.skillIds.filter((id) => id !== 'basic_attack');
+  const maxSlots = getMaxActiveSkillSlots(unit.quality);
+
+  if (activeSkills.length >= maxSlots) {
+    if (!replaceSkillId || replaceSkillId === 'basic_attack' || !unit.skillIds.includes(replaceSkillId)) {
+      return {
+        state,
+        ok: false,
+        message: `【${unit.name}】当前主动绝技已满 ${maxSlots} 槽（晋升【神品】可解锁第 4 槽，或先选择替换一个已有技能）。`,
+      };
+    }
+    const idx = unit.skillIds.indexOf(replaceSkillId);
+    unit.skillIds.splice(idx, 1, item.teachesSkillId);
+  } else {
+    unit.skillIds.push(item.teachesSkillId);
+  }
+
   unit.skillMastery = unit.skillMastery ?? {};
   unit.skillMastery[item.teachesSkillId] = { tier: 1, proficiency: 0 };
   state.inventory[itemId] = count - 1;
@@ -425,7 +535,7 @@ export function learnSkillBook(
     delete state.inventory[itemId];
   }
   state.updatedAt = Date.now();
-  return { state, message: `【${unit.name}】研习 ${item.name} 成功！` };
+  return { state, ok: true, message: `【${unit.name}】研习 ${item.name} 成功！` };
 }
 
 /** 读取某角色指定技能的当前境界与熟练度（兜底初始化为入门 0 熟练） */
@@ -465,9 +575,9 @@ export function studySkillWithMaterial(
   const item = getItemDef(materialItemId);
   let gain = 0;
   if (materialItemId === 'wu_xue_can_ye') {
-    gain = 45;
+    gain = 25;
   } else if (item.category === 'skill_book' && item.teachesSkillId === skillId) {
-    gain = 120;
+    gain = 90;
   } else {
     return { state, ok: false, message: '仅可使用【武学残页】或同名技能书灌注熟练度。' };
   }
@@ -584,7 +694,7 @@ export function applyBattleVictory(
       unit.mp = Math.max(0, after.mp);
     }
 
-    // 实战技能熟练度自动增长（每次主动施放 +15）
+    // 实战技能熟练度厚重增长（每次主动施放 +5，循序渐进更有武学修炼感）
     const usedMap = skillUsageCounts[uid];
     if (usedMap) {
       unit.skillMastery = unit.skillMastery ?? {};
@@ -593,7 +703,7 @@ export function applyBattleVictory(
         const rec = getUnitSkillMastery(unit, sid);
         const meta = getSkillMasteryMeta(rec.tier);
         if (rec.tier >= 4 || rec.proficiency >= meta.nextProficiency) continue;
-        const added = Math.min(meta.nextProficiency - rec.proficiency, times * 15);
+        const added = Math.min(meta.nextProficiency - rec.proficiency, times * 5);
         if (added > 0) {
           const nextProf = rec.proficiency + added;
           unit.skillMastery[sid] = { tier: rec.tier, proficiency: nextProf };
@@ -651,8 +761,8 @@ export function applyBattleVictory(
     state.titles.push('小沛平乱');
   } else if (stageId === 'hl_stage3_boss' && !state.titles.includes('虎牢降龙')) {
     state.titles.push('虎牢降龙');
-  } else if (stageId === 'xc_stage3_boss' && !state.titles.includes('玄女见礼')) {
-    state.titles.push('玄女见礼');
+  } else if (stageId === 'xc_stage3_boss' && !state.titles.includes('许都破局者')) {
+    state.titles.push('许都破局者');
   }
 
   // 判定随机云游商人：已有游商则递减停留场次，无游商时有 38% 概率在已解锁城池刷出奇遇游商
@@ -672,6 +782,109 @@ export function applyBattleVictory(
 
   state.updatedAt = Date.now();
   return { state, leveledUpNames, firstClear, masteryNotes, merchantNotice };
+}
+
+/** 结算「过关斩将 · 爬塔」单层胜利：推进历史最高层数、累计经验与技能熟练度、每 5 层首通发放稀缺洗髓丹里程碑 */
+export function applyTowerVictory(
+  prev: GameState,
+  floor: number,
+  remainingInventory: Record<string, number>,
+  survivingAllies: Array<{ uid: string; hp: number; mp: number }>,
+  skillUsageCounts: Record<string, Record<string, number>> = {},
+): {
+  state: GameState;
+  leveledUpNames: string[];
+  masteryNotes: string[];
+  milestoneItems: Array<{ itemId: string; quantity: number }>;
+  gold: number;
+  exp: number;
+} {
+  const state = deepClone(prev);
+  const floorDef = getTowerFloorDef(floor);
+
+  state.inventory = {};
+  for (const [id, qty] of Object.entries(remainingInventory)) {
+    if (qty > 0) state.inventory[id] = qty;
+  }
+
+  state.gold += floorDef.rewardGold;
+  const leveledUpNames: string[] = [];
+  const masteryNotes: string[] = [];
+
+  for (const uid of state.partyIds) {
+    const unit = state.roster.find((u) => u.uid === uid);
+    if (!unit) continue;
+    const after = survivingAllies.find((a) => a.uid === uid);
+    if (after) {
+      unit.hp = Math.max(1, after.hp);
+      unit.mp = Math.max(0, after.mp);
+    }
+
+    const usedMap = skillUsageCounts[uid];
+    if (usedMap) {
+      unit.skillMastery = unit.skillMastery ?? {};
+      for (const [sid, times] of Object.entries(usedMap)) {
+        if (times <= 0 || !unit.skillIds.includes(sid)) continue;
+        const rec = getUnitSkillMastery(unit, sid);
+        const meta = getSkillMasteryMeta(rec.tier);
+        if (rec.tier >= 4 || rec.proficiency >= meta.nextProficiency) continue;
+        const added = Math.min(meta.nextProficiency - rec.proficiency, times * 5);
+        if (added > 0) {
+          const nextProf = rec.proficiency + added;
+          unit.skillMastery[sid] = { tier: rec.tier, proficiency: nextProf };
+          if (nextProf >= meta.nextProficiency) {
+            masteryNotes.push(`${unit.name}·${getSkillDef(sid).name}(可突破!)`);
+          }
+        }
+      }
+    }
+
+    unit.exp += floorDef.rewardExp;
+    let leveled = false;
+    while (unit.exp >= unit.maxExp) {
+      unit.exp -= unit.maxExp;
+      unit.level += 1;
+      unit.maxExp = calcMaxExpForLevel(unit.level);
+      const newStats = computeRosterUnitStats(unit);
+      unit.hp = newStats.maxHp;
+      unit.mp = newStats.maxMp;
+      leveled = true;
+    }
+    if (leveled) {
+      leveledUpNames.push(`${unit.name} (Lv.${unit.level})`);
+    }
+  }
+
+  state.tower = state.tower ?? { highestFloor: 0, claimedMilestones: [] };
+  if (floor > state.tower.highestFloor) {
+    state.tower.highestFloor = floor;
+  }
+
+  const milestoneItems: Array<{ itemId: string; quantity: number }> = [];
+  if (
+    floorDef.milestoneItems &&
+    floorDef.milestoneItems.length > 0 &&
+    !state.tower.claimedMilestones.includes(floor)
+  ) {
+    state.tower.claimedMilestones.push(floor);
+    for (const reward of floorDef.milestoneItems) {
+      state.inventory[reward.itemId] = (state.inventory[reward.itemId] ?? 0) + reward.quantity;
+      milestoneItems.push({ ...reward });
+    }
+    if (floor >= 10 && !state.titles.includes('过关斩将')) {
+      state.titles.push('过关斩将');
+    }
+  }
+
+  state.updatedAt = Date.now();
+  return {
+    state,
+    leveledUpNames,
+    masteryNotes,
+    milestoneItems,
+    gold: floorDef.rewardGold,
+    exp: floorDef.rewardExp,
+  };
 }
 
 /** 集市刷新摊位 */
@@ -782,7 +995,7 @@ export function claimMentorLetterGift(
     state.inventory[gift.itemId] = (state.inventory[gift.itemId] ?? 0) + gift.quantity;
   }
   state.updatedAt = Date.now();
-  return { state, ok: true, message: `已收下师父赠礼！` };
+  return { state, ok: true, message: `已收下飞鸽补给物资！` };
 }
 
 /** 序列化存档为可读 JSON（用于手动导出备份） */
@@ -790,62 +1003,10 @@ export function exportSaveJson(state: GameState): string {
   return JSON.stringify(state, null, 2);
 }
 
-/** 校验并导入存档 JSON（自动补齐缺省字段，防止旧存档结构变更导致渲染异常） */
+/** 校验并导入存档 JSON（统一通过版本化迁移管道兼容全部历史版本存档） */
 export function importSaveJson(raw: string): GameState {
   const parsed = JSON.parse(raw) as Partial<GameState>;
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    typeof parsed.playerName !== 'string' ||
-    !Array.isArray(parsed.roster) ||
-    !Array.isArray(parsed.partyIds) ||
-    parsed.roster.length === 0
-  ) {
-    throw new Error('存档格式无效，请检查导入的 JSON 内容。');
-  }
-  const now = Date.now();
-  const clearedIds = Array.isArray(parsed.clearedStageIds) ? parsed.clearedStageIds : [];
-  const defaultClearCounts: Record<string, number> = {};
-  for (const sid of clearedIds) {
-    defaultClearCounts[sid] = 1;
-  }
-  const incomingStats = parsed.questStats;
-  return {
-    ...(parsed as GameState),
-    version: SAVE_SCHEMA_VERSION,
-    roster: parsed.roster.map((u) => normalizeRosterUnit(u)),
-    createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : now,
-    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now,
-    gold: typeof parsed.gold === 'number' ? parsed.gold : 0,
-    inventory: parsed.inventory && typeof parsed.inventory === 'object' ? parsed.inventory : {},
-    currentRegionId: parsed.currentRegionId ?? 'heifeng',
-    clearedStageIds: clearedIds,
-    completedQuestIds: Array.isArray(parsed.completedQuestIds) ? parsed.completedQuestIds : [],
-    questStats: {
-      stageClearCounts: {
-        ...defaultClearCounts,
-        ...(incomingStats?.stageClearCounts ?? {}),
-      },
-      totalCaptures:
-        typeof incomingStats?.totalCaptures === 'number' ? incomingStats.totalCaptures : 0,
-      totalRefineUpgrades:
-        typeof incomingStats?.totalRefineUpgrades === 'number'
-          ? incomingStats.totalRefineUpgrades
-          : 0,
-    },
-    titles: Array.isArray(parsed.titles) ? parsed.titles : ['初出茅庐'],
-    claimedLetterIds: Array.isArray(parsed.claimedLetterIds) ? parsed.claimedLetterIds : [],
-    marketListings: Array.isArray(parsed.marketListings)
-      ? parsed.marketListings
-      : generateMarketListings(getItemPriceMap(), 0, true),
-    marketRefreshCount: typeof parsed.marketRefreshCount === 'number' ? parsed.marketRefreshCount : 0,
-    flags: {
-      prologueCompleted: Boolean(parsed.flags?.prologueCompleted),
-      mentorAdopted: Boolean(parsed.flags?.mentorAdopted),
-      scamMerchantExposed: Boolean(parsed.flags?.scamMerchantExposed),
-      chapterOneCleared: Boolean(parsed.flags?.chapterOneCleared),
-    },
-  };
+  return migrateSaveState(parsed);
 }
 
 /** 获取当前出战的随从实例列表 */

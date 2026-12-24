@@ -53,8 +53,9 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
     faction: 'qun',
     capturable: true,
     captureBaseRate: 0.6,
-    baseStats: { maxHp: 115, maxMp: 35, atk: 21, def: 9, spd: 17 },
-    growthPerLevel: { maxHp: 18, maxMp: 5, atk: 4, def: 2, spd: 2 },
+    // 精准校准：新手孤身 Lv.1 纯平 A 打两只草寇必败（连败 2 次触发无名侠客赠双盗贼奇遇），善用技能/药可险胜
+    baseStats: { maxHp: 138, maxMp: 35, atk: 26, def: 10, spd: 18 },
+    growthPerLevel: { maxHp: 20, maxMp: 5, atk: 4, def: 2, spd: 2 },
     skillIds: ['basic_attack', 'po_jia_zhan'],
     appearance: {
       textureKey: 'unit_thug',
@@ -368,8 +369,8 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
 
   boss_xuchang_envoy: {
     id: 'boss_xuchang_envoy',
-    name: '许昌·玄女秘使',
-    title: '许昌天命密阁 BOSS',
+    name: '司马暗卫·许都监军',
+    title: '第四章许昌守关 BOSS',
     faction: 'wei',
     defaultQuality: 'legendary',
     isBoss: true,
@@ -380,21 +381,21 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
     bossChargeSkills: [
       {
         skillId: 'boss_jiu_tian_xing_yun',
-        name: '九天星陨阵',
+        name: '七星奇门阵',
         chargeKind: 'magic',
         chargeTurns: 1,
         intervalTurns: 2,
         interruptibleBy: ['silence', 'stun', 'imprison'],
-        warningText: '玄女秘使举起星辰玉圭蓄力【九天星陨阵】！快用「沉默」「眩晕」或「画地成牢」打断！',
+        warningText: '许都监军展开奇门阵图蓄力【七星奇门阵】！快用「沉默」「眩晕」或「画地成牢」打断！',
       },
       {
         skillId: 'boss_hei_feng_lie_di',
-        name: '天命破界斩',
+        name: '魏武破军斩',
         chargeKind: 'physical',
         chargeTurns: 1,
         intervalTurns: 2,
         interruptibleBy: ['stun', 'imprison'],
-        warningText: '玄女秘使凝聚星芒蓄力【天命破界斩】！快用「眩晕」或「画地成牢」打断！',
+        warningText: '许都监军凝聚杀意蓄力【魏武破军斩】！快用「眩晕」或「画地成牢」打断！',
       },
     ],
     appearance: {
@@ -406,7 +407,7 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
       weapon: 'staff',
       scale: 1.16,
     },
-    lore: '暗中执掌许昌天命密阁的神秘仙使，手握半枚九天玄女玉圭，是通往终章【九天玄女】真相的最后一道试炼！',
+    lore: '执掌许昌密阁的曹魏深沉权臣，精研奇门兵法，看管着一枚来历不明的上古青铜残匣，背后似乎隐隐牵连遥远的乱世气运……',
   },
 };
 

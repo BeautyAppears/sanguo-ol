@@ -2,7 +2,7 @@
   "name": "sanguo-ol",
   "version": "0.1.0",
   "private": true,
-  "description": "乱舞三国·重逢 — 致敬青春的经典策略回合制三国 RPG",
+  "description": "故梦三国 · 侠客行 — 致敬青春的经典策略回合制三国 RPG",
   "scripts": {
     "dev": "pnpm --filter @sanguo/web dev",
     "build": "pnpm --filter @sanguo/core build && pnpm --filter @sanguo/web build",

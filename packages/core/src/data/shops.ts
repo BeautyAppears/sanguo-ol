@@ -48,12 +48,12 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
     ],
   },
   hulao: {
+    // 洗髓丹从常驻商铺下架，回归稀缺硬通货（主要靠 BOSS / 支线 / 爬塔 / 随机游商产出）
     generalItemIds: [
       'da_huan_dan',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
-      'xi_sui_dan',
     ],
     armoryItemIds: [
       'weapon_silver_spear',
@@ -74,7 +74,6 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
-      'xi_sui_dan',
     ],
     armoryItemIds: [
       'weapon_fangtian_halberd',

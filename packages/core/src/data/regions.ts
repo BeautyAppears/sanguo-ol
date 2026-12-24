@@ -41,13 +41,13 @@ export const REGIONS: RegionDef[] = [
     id: 'xuchang',
     order: 4,
     name: '许昌城',
-    subtitle: '天命密阁 · 玄女秘辛',
-    levelRange: 'Lv.11 ~ 13',
-    description: '曹魏都城暗流涌动，深藏关于“九天玄女”与上古玉符的终极线索，高手云集。',
+    subtitle: '挟天子令诸侯 · 权谋暗流',
+    levelRange: 'Lv.11 ~ 15',
+    description: '曹魏都城戒备森严，谋臣如雨、猛将如云，暗阁中似乎还封存着一桩牵动九州气运的旧案。',
     mapX: 76,
     mapY: 46,
     unlockRequiresStageId: 'hl_stage3_boss',
-    specialty: '金品【青釭神剑 / 玄女流云仙袍】· 高阶技能书',
+    specialty: '金品【青釭神剑 / 绝世仙袍】· 高阶技能书',
   },
 ];
 

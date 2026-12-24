@@ -52,16 +52,18 @@ describe('阶段 D & E：技能四重境界升级、城池商铺、旧装备回�
     state = settled.state;
     expect(getUnitSkillMastery(state.roster[0], 'she_ming_yi_ji')).toEqual({
       tier: 1,
-      proficiency: 15,
+      proficiency: 5,
     });
 
-    // 2. 使用【武学残页】补满熟练度（15 + 45 = 60）并突破至第 2 重「精通」
+    // 2. 连续使用 5 张【武学残页】（每次 +25）补满入门门槛 120 并突破至第 2 重「精通」
     state.gold = 2000;
     state.inventory.wu_xue_can_ye = 20;
-    const studyRes = studySkillWithMaterial(state, heroUid, 'she_ming_yi_ji', 'wu_xue_can_ye');
-    expect(studyRes.ok).toBe(true);
-    state = studyRes.state;
-    expect(getUnitSkillMastery(state.roster[0], 'she_ming_yi_ji').proficiency).toBe(60);
+    for (let i = 0; i < 5; i += 1) {
+      const studyRes = studySkillWithMaterial(state, heroUid, 'she_ming_yi_ji', 'wu_xue_can_ye');
+      expect(studyRes.ok).toBe(true);
+      state = studyRes.state;
+    }
+    expect(getUnitSkillMastery(state.roster[0], 'she_ming_yi_ji').proficiency).toBe(120);
 
     const bt1 = breakthroughSkillTier(state, heroUid, 'she_ming_yi_ji');
     expect(bt1.ok).toBe(true);

@@ -31,10 +31,10 @@ export function TitleScreen() {
             致敬青春 · 策略回合制三国 RPG
           </div>
           <h1 className="font-title text-3xl tracking-wider text-[#fdf6e3] sm:text-4xl">
-            乱舞三国 · 重逢
+            故梦三国 · 侠客行
           </h1>
           <p className="mt-2 text-sm text-[#d4cbb8] sm:text-base">
-            拜师赠双贼 · 战阵招降名将 · 控制链断 BOSS 大招 · 舍命回血破局 · 透明防骗集市
+            陌路江湖奇遇 · 战阵招降名将 · 控制链断 BOSS 大招 · 舍命回血破局 · 透明防骗集市
           </p>
         </header>
 
@@ -173,7 +173,7 @@ export function TitleScreen() {
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#b8332a] px-5 py-3.5 text-base font-bold text-white shadow-md active:scale-[0.98]"
             >
               <Play className="h-5 w-5 fill-current" />
-              踏入乱世（开启序章拜师）
+              踏入乱世（孤身仗剑启程）
             </button>
             <button
               type="button"

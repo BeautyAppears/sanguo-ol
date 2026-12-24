@@ -314,14 +314,14 @@ export const ALL_STAGES: StageDef[] = [
     regionId: 'xuchang',
     chapter: 4,
     order: 3,
-    name: '许昌 · 天命密阁',
-    subtitle: '许昌终极 BOSS · 揭开九天玄女真相',
+    name: '许昌 · 密阁试炼',
+    subtitle: '第四章终极 BOSS · 权谋较量',
     recommendedLevel: 13,
     isBossStage: true,
     isRepeatable: true,
-    description: '密阁深处星辉流转，神秘的【许昌·玄女秘使】手执星辰玉圭静候有缘人，通往“九天玄女”的大门即将开启！',
+    description: '密阁深处棋局重重，深沉莫测的【司马暗卫·许都监军】布下七星奇门阵，静候能破局的乱世奇才！',
     tacticalHint:
-      '玄女秘使的【九天星陨阵】附带全体灼烧与沉默！建议全队洗髓至【无双/神品】并带足沉默、眩晕、画地成牢与青囊济世群疗！',
+      '许都监军的【七星奇门阵】附带全体灼烧与沉默！建议全队觉醒无双被动天赋，备齐沉默、眩晕、画地成牢与群疗！',
     enemies: [
       { templateId: 'wei_xunyou', level: 12 },
       { templateId: 'boss_xuchang_envoy', level: 13 },
@@ -330,7 +330,7 @@ export const ALL_STAGES: StageDef[] = [
     rewardGold: 1280,
     rewardExp: 1100,
     dropItems: [
-      { itemId: 'xi_sui_dan', quantity: 5, chance: 1.0 },
+      { itemId: 'xi_sui_dan', quantity: 4, chance: 1.0 },
       { itemId: 'armor_xuannv_robe', quantity: 1, chance: 0.8 },
       { itemId: 'weapon_qinggang_sword', quantity: 1, chance: 0.65 },
     ],
@@ -341,19 +341,37 @@ export const ALL_STAGES: StageDef[] = [
 /** 保持兼容导出：第一章（黑风山）关卡列表 */
 export const CHAPTER_ONE_STAGES: StageDef[] = ALL_STAGES.filter((s) => s.regionId === 'heifeng');
 
-/** 后续终极远景章节（许昌之后通往赤壁与九天玄女终章） */
+/** 九章长线史诗远景（第 5～9 章，将「九天玄女」稳稳沉淀至第九章终章！） */
 export const UPCOMING_CHAPTERS = [
   {
     chapter: 5,
-    title: '赤壁古战场',
-    summary: '百万连环战船多阶段火攻 BOSS 战，东风借火与阵营羁绊全面觉醒。',
+    title: '第五章 · 官渡鏖战',
+    summary: '袁曹决战中原，夜袭乌巢烧粮草，迎战河北四庭柱。',
     status: '筹备中',
   },
   {
     chapter: 6,
-    title: '终章 · 九天玄女宫',
-    summary: '集齐玄女玉符踏入九天星海，直面仙魔阵营与九天玄女终极试炼。',
+    title: '第六章 · 赤壁烽烟',
+    summary: '百万连环战船借东风火攻，江东群英与魏武水师巅峰对决。',
     status: '筹备中',
+  },
+  {
+    chapter: 7,
+    title: '第七章 · 荆襄争雄',
+    summary: '蜀汉五虎与魏吴名将逐鹿荆襄汉中，乱世群雄全员集结。',
+    status: '筹备中',
+  },
+  {
+    chapter: 8,
+    title: '第八章 · 五丈星落',
+    summary: '秋风五丈原，古匣异象骤启，乱世背后的上古裂隙初现端倪。',
+    status: '筹备中',
+  },
+  {
+    chapter: 9,
+    title: '第九章（终章）· 九天玄女',
+    summary: '历经八章三国血火终抵九天星海，直面九天玄女终极天命试炼。',
+    status: '终章规划',
   },
 ];
 

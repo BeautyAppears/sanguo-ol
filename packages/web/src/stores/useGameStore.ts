@@ -1,15 +1,18 @@
 import {
   advanceEnemyTurn,
   applyBattleVictory,
+  applyStoryChoice,
+  applyTowerVictory,
   breakthroughSkillTier,
   buyFromRegionShop,
   buyFromWanderingMerchant,
   chooseAutoBattleCommand,
   claimMentorLetterGift,
   claimSideQuestReward,
-  completePrologueAndAdopt,
+  completePrologueOnly,
   createBattle,
   createNewGameState,
+  createTowerBattle,
   equipItemOnUnit,
   executeBattleCommand,
   exportSaveJson,
@@ -19,6 +22,7 @@ import {
   importSaveJson,
   learnSkillBook,
   purchaseMarketListing,
+  recordStageDefeat,
   refineUnitQuality,
   refreshMarket,
   restAtTavern,
@@ -44,6 +48,8 @@ export type TownTab = 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
 
 export interface BattleSummaryModal {
   outcome: 'victory' | 'defeat';
+  mode: 'stage' | 'tower' | 'pvp';
+  towerFloor?: number;
   stageId: string;
   stageName: string;
   gold: number;
@@ -85,7 +91,8 @@ interface GameStore {
 
   setTownTab: (tab: TownTab) => void;
   openStory: (storyId: string) => void;
-  finishStory: () => void;
+  doStoryChoice: (sceneId: string, optionId: string) => string | undefined;
+  finishStory: (rematchAfterStrangerGift?: boolean) => void;
 
   // 城镇系统操作
   doRestAtTavern: () => void;
@@ -93,7 +100,7 @@ interface GameStore {
   doEquipItem: (uid: string, itemId: string) => void;
   doUnequipSlot: (uid: string, slot: EquipSlot) => void;
   doRefineQuality: (uid: string) => void;
-  doLearnSkillBook: (uid: string, itemId: string) => void;
+  doLearnSkillBook: (uid: string, itemId: string, replaceSkillId?: string) => void;
   doStudySkill: (uid: string, skillId: string, materialItemId: string) => void;
   doBreakthroughSkill: (uid: string, skillId: string) => void;
   doRefreshMarket: () => void;
@@ -108,6 +115,7 @@ interface GameStore {
 
   // 战斗控制
   startStageBattle: (stageId: string) => void;
+  startTowerBattle: (floor: number) => void;
   onPhaserBattleReady: () => void;
   setSelectedTarget: (uid: string | null) => void;
   toggleBattleSpeed: () => void;
@@ -242,13 +250,36 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   openStory: (storyId) => set({ activeStoryId: storyId }),
 
-  finishStory: () => {
+  doStoryChoice: (sceneId, optionId) => {
+    const gs = get().gameState;
+    if (!gs) return undefined;
+    const res = applyStoryChoice(gs, sceneId, optionId);
+    if (!res.ok) {
+      get().notify(res.message, 'warn');
+      return undefined;
+    }
+    persistAutoSave(res.state);
+    set({ gameState: res.state });
+    get().notify(res.message, 'success');
+    return res.epilogueText;
+  },
+
+  finishStory: (rematchAfterStrangerGift = false) => {
     const { activeStoryId, gameState } = get();
-    if (activeStoryId === 'prologue_mentor' && gameState && !gameState.flags.mentorAdopted) {
-      const adopted = completePrologueAndAdopt(gameState);
-      persistAutoSave(adopted);
-      set({ gameState: adopted, activeStoryId: null });
-      get().notify('拜师礼成！游侠师父赠予【绿林飞贼·疾风】与【绿林巧贼·影刃】加入战队！', 'success');
+    if (activeStoryId === 'prologue_mentor' && gameState && !gameState.flags.prologueCompleted) {
+      const started = completePrologueOnly(gameState);
+      persistAutoSave(started);
+      set({ gameState: started, activeStoryId: null });
+      get().notify('孤身仗剑踏入乱世！先去【出征】挑战城郊「官道破贼」吧！', 'info');
+      return;
+    }
+    if (activeStoryId === 'hidden_stranger_gift') {
+      set({ activeStoryId: null });
+      if (rematchAfterStrangerGift) {
+        get().startStageBattle('ch1_stage1');
+      } else {
+        set({ screen: 'town', battle: null, battleSummary: null, isAnimating: false });
+      }
       return;
     }
     set({ activeStoryId: null });
@@ -303,10 +334,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().notify(res.message, res.upgraded ? 'success' : 'info');
   },
 
-  doLearnSkillBook: (uid, itemId) => {
+  doLearnSkillBook: (uid, itemId, replaceSkillId) => {
     const gs = get().gameState;
     if (!gs) return;
-    const res = learnSkillBook(gs, uid, itemId);
+    const res = learnSkillBook(gs, uid, itemId, replaceSkillId);
+    if (!res.ok) {
+      get().notify(res.message, 'warn');
+      return;
+    }
     persistAutoSave(res.state);
     set({ gameState: res.state });
     get().notify(res.message, 'success');
@@ -468,6 +503,38 @@ export const useGameStore = create<GameStore>((set, get) => ({
       selectedTargetId: defaultTarget,
       battleSummary: null,
     });
+    battleBus.emit('battle:sync', state);
+    battleBus.emit('battle:selectTarget', defaultTarget);
+  },
+
+  startTowerBattle: (floor) => {
+    const gs = get().gameState;
+    if (!gs) return;
+    const party = getActivePartyUnits(gs);
+    if (party.length === 0) {
+      get().notify('请先在驿馆编入出战角色！', 'warn');
+      return;
+    }
+    // 爬塔每层开战前帮队伍休整至满态，聚焦纯策略构筑考验
+    const rested = restAtTavern(gs);
+    persistAutoSave(rested);
+    const { state } = createTowerBattle(getActivePartyUnits(rested), floor, rested.inventory);
+    const defaultTarget = pickDefaultEnemyTarget(state);
+    set({
+      gameState: rested,
+      screen: 'battle',
+      battle: state,
+      isAnimating: false,
+      selectedTargetId: defaultTarget,
+      battleSummary: null,
+    });
+    battleBus.emit('battle:sync', state);
+    battleBus.emit('battle:selectTarget', defaultTarget);
+    if (state.phase === 'enemy_turn') {
+      window.setTimeout(() => get().stepEnemyTurn(), 260);
+    } else if (state.phase === 'player_input' && get().autoBattle) {
+      scheduleAutoPlayerAction(get, state.battleId);
+    }
   },
 
   onPhaserBattleReady: () => {
@@ -574,10 +641,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   retryCurrentStage: () => {
-    const currentStageId = get().battle?.stageId;
+    const currentBattle = get().battle;
     const gs = get().gameState;
-    if (!currentStageId || !gs) return;
-    // 战败重挑时自动帮玩家回满血蓝，减少重复跑腿摩擦
+    if (!currentBattle || !gs) return;
+    if (currentBattle.mode === 'tower' && currentBattle.towerFloor) {
+      get().startTowerBattle(currentBattle.towerFloor);
+      return;
+    }
+    const currentStageId = currentBattle.stageId;
     const rested = restAtTavern(gs);
     persistAutoSave(rested);
     set({ gameState: rested });
@@ -636,6 +707,34 @@ function finalizeOrContinueBattle(
       .filter((u) => u.side === 'ally')
       .map((u) => ({ uid: u.uid, hp: u.alive ? u.hp : 1, mp: u.mp }));
 
+    if (nextBattle.mode === 'tower' && nextBattle.towerFloor) {
+      const towerRes = applyTowerVictory(
+        gs,
+        nextBattle.towerFloor,
+        nextBattle.inventory,
+        survivingAllies,
+        nextBattle.skillUsageCounts,
+      );
+      persistAutoSave(towerRes.state);
+      set({
+        gameState: towerRes.state,
+        battleSummary: {
+          outcome: 'victory',
+          mode: 'tower',
+          towerFloor: nextBattle.towerFloor,
+          stageId: nextBattle.stageId,
+          stageName: nextBattle.stageName,
+          gold: towerRes.gold,
+          exp: towerRes.exp,
+          items: towerRes.milestoneItems,
+          capturedUnits: [],
+          leveledUpNames: towerRes.leveledUpNames,
+          masteryNotes: towerRes.masteryNotes,
+        },
+      });
+      return;
+    }
+
     const settled = applyBattleVictory(
       gs,
       nextBattle.stageId,
@@ -651,6 +750,7 @@ function finalizeOrContinueBattle(
       gameState: settled.state,
       battleSummary: {
         outcome: 'victory',
+        mode: 'stage',
         stageId: nextBattle.stageId,
         stageName: nextBattle.stageName,
         gold: nextBattle.reward.gold,
@@ -664,9 +764,23 @@ function finalizeOrContinueBattle(
       },
     });
   } else if (nextBattle.phase === 'defeat') {
+    const gs = get().gameState;
+    if (gs && nextBattle.mode === 'stage') {
+      const defeatRes = recordStageDefeat(gs, nextBattle.stageId);
+      persistAutoSave(defeatRes.state);
+      set({ gameState: defeatRes.state });
+      // 在城郊「官道破贼」接连第 2 次落败时，直接切入《陌路赠贼》无名侠客隐藏奇遇替代普通战败弹窗！
+      if (defeatRes.triggeredStrangerGift) {
+        set({ activeStoryId: 'hidden_stranger_gift', battleSummary: null });
+        return;
+      }
+    }
+
     set({
       battleSummary: {
         outcome: 'defeat',
+        mode: nextBattle.mode,
+        towerFloor: nextBattle.towerFloor,
         stageId: nextBattle.stageId,
         stageName: nextBattle.stageName,
         gold: 0,

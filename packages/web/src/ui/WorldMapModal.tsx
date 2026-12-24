@@ -16,10 +16,11 @@ interface WorldMapModalProps {
   onOpenShopAfterTravel?: () => void;
 }
 
-/** 远景未开放终极地标（对应底图长江江湾与东南星宿仙海） */
+/** 远景未开放长线九章地标（将「九天玄女」稳稳沉淀至第九章终章星海） */
 const FUTURE_LANDMARKS = [
-  { id: 'chibi', name: '赤壁古渡', subtitle: '筹备中', x: 56, y: 76 },
-  { id: 'xuannv', name: '九天玄女宫', subtitle: '终章仙境', x: 87, y: 81 },
+  { id: 'guandu', name: '官渡古营', subtitle: '第五章', x: 70, y: 24 },
+  { id: 'chibi', name: '赤壁古渡', subtitle: '第六章', x: 56, y: 76 },
+  { id: 'xuannv', name: '九天玄女宫', subtitle: '第九章终章', x: 87, y: 81 },
 ];
 
 /**

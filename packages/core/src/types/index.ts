@@ -16,6 +16,61 @@ export interface SkillMasteryRecord {
   proficiency: number;
 }
 
+/** 角色晋升【无双(紫)】解锁的专属被动天赋 */
+export interface PassiveTalentDef {
+  id: string;
+  name: string;
+  unlockQuality: 'epic';
+  description: string;
+  sacrificeSelfCostReduce?: number;
+  lowHpDamageReduce?: number;
+  interruptTeamMpRestore?: number;
+  magicDamageBonus?: number;
+  overhealShieldRatio?: number;
+  speedBonusPercent?: number;
+  basicFollowUpChance?: number;
+  defBonusPercent?: number;
+  teamAoeDamageReduce?: number;
+  debuffedTargetDamageBonus?: number;
+}
+
+/** 通用战斗模式：主线关卡 / 过关斩将爬塔 / 未来演武 PK */
+export type BattleMode = 'stage' | 'tower' | 'pvp';
+
+export interface BattleModeConfig {
+  mode: BattleMode;
+  battleTitle: string;
+  stageId: string;
+  allowCapture: boolean;
+  allowItems: boolean;
+  towerFloor?: number;
+}
+
+/** 玩家江湖性格声望（由多分支剧情选项累积，影响隐藏支线与后续结局） */
+export interface PlayerReputation {
+  /** 仁义 */
+  benevolence: number;
+  /** 威望 */
+  prestige: number;
+  /** 智谋 */
+  wisdom: number;
+}
+
+/** 过关斩将爬塔持久化进度 */
+export interface TowerProgress {
+  highestFloor: number;
+  claimedMilestones: number[];
+}
+
+/** 预留坐骑扩展模型（接入 StatModifierPipeline 即插即用） */
+export interface MountDef {
+  id: string;
+  name: string;
+  quality: QualityTier;
+  statBonus: Partial<BaseStats>;
+  description: string;
+}
+
 /** 角色五槽位装备：武器、头饰、衣服、护腕、鞋子 */
 export type EquipSlot = 'weapon' | 'helmet' | 'armor' | 'bracer' | 'boots';
 
@@ -197,6 +252,8 @@ export interface RosterUnit {
   skillMastery?: Record<string, SkillMasteryRecord>;
   /** 五槽位装备映射（武器/头饰/衣服/护腕/鞋子） */
   equipment: Partial<Record<EquipSlot, string>>;
+  /** 预留坐骑槽位 ID */
+  mountId?: string;
   /** @deprecated 保留兼容旧存档迁移 */
   weaponId?: string;
   /** @deprecated 保留兼容旧存档迁移 */
@@ -217,6 +274,7 @@ export interface BattleUnit {
   side: 'ally' | 'enemy';
   slotIndex: number;
   isHero: boolean;
+  heroClassId?: HeroClassId;
   isBoss: boolean;
   isElite: boolean;
   capturable: boolean;
@@ -264,6 +322,11 @@ export interface BattleReward {
 
 export interface BattleState {
   battleId: string;
+  /** 战斗模式：主线关卡 / 爬塔试炼 / 演武 PK */
+  mode: BattleMode;
+  allowCapture: boolean;
+  allowItems: boolean;
+  towerFloor?: number;
   stageId: string;
   stageName: string;
   round: number;
@@ -388,11 +451,34 @@ export interface StoryDialogueLine {
   text: string;
 }
 
+export interface StoryChoiceOption {
+  id: string;
+  label: string;
+  subtitle: string;
+  /** 抉择后的简短收尾台词 */
+  epilogueText: string;
+  reputationDelta?: Partial<PlayerReputation>;
+  rewardGold?: number;
+  rewardItems?: Array<{ itemId: string; quantity: number }>;
+  rewardTitle?: string;
+}
+
+export interface StoryChoiceDef {
+  /** 写入 GameState.flags.storyChoices 的键名 */
+  choiceKey: string;
+  prompt: string;
+  options: StoryChoiceOption[];
+}
+
 export interface StorySceneDef {
   id: string;
   title: string;
   chapterLabel: string;
+  /** 16:9 过场 CG 插画路径（位于 public/assets/cg/） */
+  backdropImage?: string;
   lines: StoryDialogueLine[];
+  /** 可选剧情分支抉择（在台词末尾触发，记录性格声望与差异奖励） */
+  choice?: StoryChoiceDef;
 }
 
 /** 三国大地图城池区域 ID */
@@ -437,10 +523,12 @@ export interface SideQuestDef {
   rewardTitle?: string;
 }
 
-/** 玩家支线进度追踪统计（由 core 自动累加，零手动埋点负担） */
+/** 玩家支线与奇遇进度追踪统计 */
 export interface QuestProgressStats {
   /** 每个关卡的累计胜利次数：stageId -> count */
   stageClearCounts: Record<string, number>;
+  /** 每个关卡的累计战败次数：stageId -> count（用于触发城郊落败奇遇等） */
+  stageDefeatCounts: Record<string, number>;
   /** 累计战阵招降成功次数 */
   totalCaptures: number;
   /** 累计洗髓升品成功次数 */
@@ -513,14 +601,22 @@ export interface GameState {
   clearedStageIds: string[];
   /** 已领取奖励的支线任务 ID 列表 */
   completedQuestIds: string[];
-  /** 支线任务自动追踪计数 */
+  /** 支线与奇遇自动追踪计数 */
   questStats: QuestProgressStats;
-  /** 剧情标记（如拜师完成、揭穿黑心摊主、九天玄女伏笔开启） */
+  /** 江湖性格声望（仁义 / 威望 / 智谋） */
+  reputation: PlayerReputation;
+  /** 过关斩将爬塔进度 */
+  tower: TowerProgress;
+  /** 剧情标记 */
   flags: {
     prologueCompleted: boolean;
     mentorAdopted: boolean;
+    /** 新手村隐藏奇遇《陌路赠贼》是否已触发 */
+    strangerGiftTriggered: boolean;
     scamMerchantExposed: boolean;
     chapterOneCleared: boolean;
+    /** 多分支剧情选择记录：choiceKey -> optionId */
+    storyChoices: Record<string, string>;
   };
   /** 玩家解锁的称号列表 */
   titles: string[];

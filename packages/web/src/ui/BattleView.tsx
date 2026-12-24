@@ -45,6 +45,7 @@ export function BattleView() {
     dispatchBattleCommand,
     closeBattleAndReturnTown,
     retryCurrentStage,
+    startTowerBattle,
   } = useGameStore();
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -530,10 +531,14 @@ export function BattleView() {
             </div>
           )}
 
-          {/* 招降面板（实时精准显示成功率） */}
+          {/* 招降面板（实时精准显示成功率；爬塔/PK 模式清晰提示禁招降） */}
           {actionTab === 'capture' && (
             <div className="rounded-xl border border-[#3a455c] bg-[#121826] p-2.5">
-              {!effectiveEnemyTarget ? (
+              {!battle.allowCapture ? (
+                <p className="text-xs font-semibold text-amber-300">
+                  【过关斩将 · 爬塔试炼】为纯策略武艺检验，禁止招降，请全力破阵赢取稀缺洗髓丹！
+                </p>
+              ) : !effectiveEnemyTarget ? (
                 <p className="text-xs text-[#9aa5b8]">暂无可招降敌方目标。</p>
               ) : !effectiveEnemyTarget.capturable || effectiveEnemyTarget.isBoss ? (
                 <p className="text-xs font-semibold text-amber-300">
@@ -728,6 +733,17 @@ export function BattleView() {
                   满血再战一次
                 </button>
               )}
+              {battleSummary.outcome === 'victory' &&
+                battleSummary.mode === 'tower' &&
+                battleSummary.towerFloor && (
+                  <button
+                    type="button"
+                    onClick={() => startTowerBattle(battleSummary.towerFloor! + 1)}
+                    className="flex-1 rounded-xl bg-[#b8332a] py-3 text-sm font-extrabold text-white shadow active:scale-95"
+                  >
+                    直攀第 {battleSummary.towerFloor + 1} 层！
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={closeBattleAndReturnTown}

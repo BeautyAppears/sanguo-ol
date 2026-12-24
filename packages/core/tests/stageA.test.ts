@@ -88,10 +88,10 @@ describe('阶段 A：自动打怪 AI、五槽装备、角色品质与洗髓丹�
     expect(thief.quality).toBe('fine'); // 师父赠予盗贼初始为良品
     const statsBefore = computeRosterUnitStats(thief);
 
-    state.inventory.xi_sui_dan = 10;
+    state.inventory.xi_sui_dan = 25;
 
-    // 连续 3 次强制失败（rng 返回 0.99），验证不掉品且灵气累加至 100%
-    for (let i = 0; i < 3; i += 1) {
+    // 连续 4 次强制失败（良品->名将每次失败灵气 +25%，4 次满 100%），验证绝不掉品且保底必成
+    for (let i = 0; i < 4; i += 1) {
       const failRes = refineUnitQuality(state, thief.uid, () => 0.99);
       expect(failRes.ok).toBe(true);
       expect(failRes.upgraded).toBe(false);

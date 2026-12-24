@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import {
+  advanceEnemyTurn,
+  applyStoryChoice,
+  applyTowerVictory,
+  computeRosterUnitStats,
+  createBattle,
+  createNewGameState,
+  createTowerBattle,
+  executeBattleCommand,
+  getActivePartyUnits,
+  getMaxActiveSkillSlots,
+  HERO_CLASS_LIST,
+  learnSkillBook,
+  recordStageDefeat,
+} from '../src/index.js';
+
+describe('阶段 G & H & I：隐藏奇遇数值锁死、无双被动/神品4槽、多分支声望、爬塔试炼', () => {
+  it('四大职业 Lv.1 孤身纯平 A 挑战「官道破贼」均会战败，连续落败 2 次精准触发无名侠客赠双盗贼隐藏奇遇', () => {
+    for (const cls of HERO_CLASS_LIST) {
+      const fresh = createNewGameState('孤身少侠', cls.id);
+      expect(fresh.partyIds).toHaveLength(1);
+
+      let { state: battle } = createBattle(
+        getActivePartyUnits(fresh),
+        'ch1_stage1',
+        fresh.inventory,
+        () => 0.5,
+      );
+
+      let steps = 0;
+      while ((battle.phase === 'player_input' || battle.phase === 'enemy_turn') && steps < 60) {
+        steps += 1;
+        if (battle.phase === 'player_input' && battle.activeUnitId) {
+          const target = battle.units.find((u) => u.side === 'enemy' && u.alive);
+          battle = executeBattleCommand(
+            battle,
+            { type: 'skill', actorId: battle.activeUnitId, skillId: 'basic_attack', targetId: target?.uid },
+            () => 0.5,
+          ).state;
+        } else if (battle.phase === 'enemy_turn') {
+          battle = advanceEnemyTurn(battle, () => 0.5).state;
+        }
+      }
+      expect(battle.phase).toBe('defeat');
+    }
+
+    // 验证连续在「官道破贼」落败 2 次后精准触发【陌路赠贼】隐藏奇遇
+    const s0 = createNewGameState('青春少年', 'warrior');
+    const fail1 = recordStageDefeat(s0, 'ch1_stage1');
+    expect(fail1.triggeredStrangerGift).toBe(false);
+    expect(fail1.state.roster).toHaveLength(1);
+
+    const fail2 = recordStageDefeat(fail1.state, 'ch1_stage1');
+    expect(fail2.triggeredStrangerGift).toBe(true);
+    expect(fail2.state.flags.strangerGiftTriggered).toBe(true);
+    expect(fail2.state.roster).toHaveLength(3);
+    expect(fail2.state.partyIds).toHaveLength(3);
+    expect(fail2.state.titles).toContain('陌路恩情');
+
+    // 第 3 次再战败绝不重复赠送
+    const fail3 = recordStageDefeat(fail2.state, 'ch1_stage1');
+    expect(fail3.triggeredStrangerGift).toBe(false);
+    expect(fail3.state.roster).toHaveLength(3);
+  });
+
+  it('无双(紫)觉醒专属被动天赋并提升面板/实战效果，神品(金)解锁第 4 主动绝技槽', () => {
+    let state = createNewGameState('神品猛将', 'warrior');
+    const hero = state.roster[0];
+    // 破阵猛将自带 2 个主动技；再塞 2 本技能书验证 3 槽上限 vs 神品 4 槽解锁
+    state.inventory.book_huo_shao = 1;
+    state.inventory.book_hua_di = 1;
+
+    // 良品（最多 3 主动槽）：学第 3 个主动技成功
+    expect(getMaxActiveSkillSlots(hero.quality)).toBe(3);
+    const learn3 = learnSkillBook(state, hero.uid, 'book_huo_shao');
+    expect(learn3.ok).toBe(true);
+    state = learn3.state;
+
+    // 未达神品时尝试学第 4 个主动技被槽位规则拦截
+    const learn4Blocked = learnSkillBook(state, hero.uid, 'book_hua_di');
+    expect(learn4Blocked.ok).toBe(false);
+
+    // 晋升【神品】后解锁第 4 主动槽，顺利学到第 4 个绝技！
+    state.roster[0].quality = 'legendary';
+    expect(getMaxActiveSkillSlots('legendary')).toBe(4);
+    const learn4Ok = learnSkillBook(state, hero.uid, 'book_hua_di');
+    expect(learn4Ok.ok).toBe(true);
+    expect(learn4Ok.state.roster[0].skillIds).toContain('hua_di_cheng_lao');
+
+    // 验证无双被动【暗影轻身】速度 +8% 生效
+    const rangerState = createNewGameState('疾风游侠', 'ranger');
+    rangerState.roster[0].quality = 'rare';
+    const rareSpd = computeRosterUnitStats(rangerState.roster[0]).spd;
+    rangerState.roster[0].quality = 'epic';
+    const epicSpd = computeRosterUnitStats(rangerState.roster[0]).spd;
+    expect(epicSpd).toBeGreaterThan(rareSpd + 3);
+  });
+
+  it('多分支剧情记录性格声望与差异奖励且不重复发奖；过关斩将爬塔禁招降并每 5 层首通必产稀缺洗髓丹', () => {
+    let state = createNewGameState('抉择少侠', 'strategist');
+    const pillsBefore = state.inventory.xi_sui_dan ?? 0;
+
+    // 1. 剧情分支选择：第一章破寨宽宥降卒 -> 仁义 +2 + 洗髓丹×1
+    const choiceRes = applyStoryChoice(state, 'chapter1_epilogue', 'mercy');
+    expect(choiceRes.ok).toBe(true);
+    state = choiceRes.state;
+    expect(state.reputation.benevolence).toBe(2);
+    expect(state.inventory.xi_sui_dan).toBe(pillsBefore + 1);
+
+    // 重温同一剧情不重复发放洗髓丹
+    const repeatChoice = applyStoryChoice(state, 'chapter1_epilogue', 'mercy');
+    expect(repeatChoice.state.inventory.xi_sui_dan).toBe(pillsBefore + 1);
+
+    // 2. 爬塔模式验证：mode === 'tower' 且禁招降；第 5 层首通必给稀缺洗髓丹与武学残页
+    const towerBattle = createTowerBattle(getActivePartyUnits(state), 5, state.inventory, () => 0.1);
+    expect(towerBattle.state.mode).toBe('tower');
+    expect(towerBattle.state.allowCapture).toBe(false);
+    expect(towerBattle.state.units.filter((u) => u.side === 'enemy')).toHaveLength(3);
+
+    const pillsBeforeTower = state.inventory.xi_sui_dan ?? 0;
+    const towerWin = applyTowerVictory(
+      state,
+      5,
+      state.inventory,
+      [{ uid: state.roster[0].uid, hp: 100, mp: 40 }],
+    );
+    expect(towerWin.state.tower.highestFloor).toBe(5);
+    expect(towerWin.milestoneItems.some((it) => it.itemId === 'xi_sui_dan')).toBe(true);
+    expect(towerWin.state.inventory.xi_sui_dan).toBeGreaterThan(pillsBeforeTower);
+  });
+});

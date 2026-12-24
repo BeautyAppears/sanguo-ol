@@ -1,56 +1,103 @@
 import type { StorySceneDef } from '../types/index.js';
 
 export const STORY_SCENES: Record<string, StorySceneDef> = {
+  // === 序章：孤身入乱世（不再强送盗贼，让新手村隐藏奇遇真正珍贵动人） ===
   prologue_mentor: {
     id: 'prologue_mentor',
-    title: '乱世初逢 · 拜师得双贼',
+    title: '乱世初启 · 孤身仗剑',
     chapterLabel: '序章',
+    backdropImage: '/assets/cg/cg_prologue_dawn.webp',
     lines: [
       {
         speaker: '旁白',
         side: 'center',
-        text: '东汉末年，黄巾四起。你孤身闯荡江湖，刚出村口就被几名剪径草寇打得灰头土脸、步履维艰……',
+        text: '东汉末年，黄巾四起，官道贼寇横行。你辞别故里，孤身一人仗剑踏入这片烽烟初起的乱世江湖。',
       },
       {
-        speaker: '神秘游侠',
-        speakerTitle: '江湖前辈',
-        avatarKey: 'hero_ranger',
+        speaker: '驿馆掌柜',
+        speakerTitle: '江湖百晓生线人',
+        avatarKey: 'unit_wei_xunyou',
         side: 'right',
-        text: '哈哈哈，小兄弟这身法……属实有点下饭啊。一个人磨一只草寇磨半天，什么时候才能打到黑风寨？',
+        text: '小少侠，城郊官道近来聚了一伙山林草寇，寻常人单枪匹马可不好对付。行囊里备好金疮药、多运用绝技与招降，切莫一味死拼！',
       },
       {
         speaker: '你',
         speakerTitle: '初入乱世',
         side: 'left',
-        text: '前辈莫笑！我刚入江湖，身边连个帮手都没有，实在力不从心……',
+        text: '多谢掌柜提点。乱世之中，总要走出自己的第一步——',
+      },
+    ],
+    choice: {
+      choiceKey: 'prologue_vow',
+      prompt: '面对眼前风雨飘摇的乱世，你在心中立下怎样的初志？',
+      options: [
+        {
+          id: 'benevolence',
+          label: '济世安民，护一方平安',
+          subtitle: '仁义 +2 · 掌柜赠金疮药×2',
+          epilogueText: '掌柜闻言欣慰点头，悄悄往你行囊里多塞了两瓶金疮药：“侠义心肠，愿你一路平安！”',
+          reputationDelta: { benevolence: 2 },
+          rewardItems: [{ itemId: 'jin_chuang_yao', quantity: 2 }],
+        },
+        {
+          id: 'prestige',
+          label: '乱世扬名，建不世功业',
+          subtitle: '威望 +2 · 获行军盘缠 60 铜钱',
+          epilogueText: '掌柜哈哈大笑，递上一袋碎钱：“好志气！这几十文钱算老朽提前结交未来的大将军！”',
+          reputationDelta: { prestige: 2 },
+          rewardGold: 60,
+        },
+      ],
+    },
+  },
+
+  // === 新手村永久隐藏奇遇：致敬当年那位送双盗贼后消失在人海的陌生人 ===
+  hidden_stranger_gift: {
+    id: 'hidden_stranger_gift',
+    title: '陌路奇遇 · 无名侠客',
+    chapterLabel: '隐藏奇遇',
+    backdropImage: '/assets/cg/cg_stranger_gift.webp',
+    lines: [
+      {
+        speaker: '旁白',
+        side: 'center',
+        text: '你在城郊讨伐山贼时接连落败。暮色四合，衣衫沾尘，连手中的兵器都有些握不稳了。',
       },
       {
-        speaker: '神秘游侠',
-        speakerTitle: '师父',
-        avatarKey: 'hero_ranger',
-        side: 'right',
-        text: '看你眼里倒是有股不服输的劲儿。有缘便是缘——可愿拜我为师？',
+        speaker: '旁白',
+        side: 'center',
+        text: '一位路过的无名侠客停下了脚步。',
       },
       {
-        speaker: '神秘游侠',
-        speakerTitle: '师父',
+        speaker: '无名侠客',
+        speakerTitle: '陌路过客',
         avatarKey: 'hero_ranger',
         side: 'right',
-        text: '别光愣着！这两名【绿林盗贼】是我早年收服的快手，先送你当左右手。有他俩开道，前期攻关速度能快上一大截！',
+        text: '「小兄弟，我看你独自闯荡，实在有些吃力。」',
+      },
+      {
+        speaker: '无名侠客',
+        speakerTitle: '陌路过客',
+        avatarKey: 'hero_ranger',
+        side: 'right',
+        text: '「我这儿有两个不成器的手下，以后就跟着你吧。」',
       },
       {
         speaker: '绿林飞贼·疾风',
-        speakerTitle: '随从入队',
+        speakerTitle: '盗贼随从入麾',
         avatarKey: 'unit_bandit_alpha',
         side: 'left',
-        text: '小少侠放心！俺和影刃出手最利索，【疾风双刺】保准让那些毛贼连还手的机会都没有！',
+        text: '俺和影刃今后便追随少侠左右！咱们这就杀回官道，替少侠把那些山贼一举扫平！',
       },
       {
-        speaker: '神秘游侠',
-        speakerTitle: '师父',
-        avatarKey: 'hero_ranger',
-        side: 'right',
-        text: '还有两句嘱托切记：其一，后面碰上主线大 BOSS 硬拼是过不去的，多去招降魏蜀吴群雄的能人，用沉默、眩晕、画地成牢断他大招；其二，逛集市买东西千万睁大眼核对数量，莫被黑心标题党坑了钱！',
+        speaker: '旁白',
+        side: 'center',
+        text: '获得随从：绿林飞贼·疾风、绿林巧贼·影刃（盗贼 × 2，已为你重整血气编入战队）。',
+      },
+      {
+        speaker: '旁白',
+        side: 'center',
+        text: '无名侠客转身离去，消失在人群中。此后，你再也没有见过他。',
       },
     ],
   },
@@ -58,7 +105,7 @@ export const STORY_SCENES: Record<string, StorySceneDef> = {
   scam_exposed_easter_egg: {
     id: 'scam_exposed_easter_egg',
     title: '明察秋毫 · 揭穿黑心摊主',
-    chapterLabel: '江湖彩蛋',
+    chapterLabel: '江湖奇遇',
     lines: [
       {
         speaker: '你',
@@ -85,15 +132,16 @@ export const STORY_SCENES: Record<string, StorySceneDef> = {
         speakerTitle: '公正裁决',
         avatarKey: 'unit_wei_xunyou',
         side: 'right',
-        text: '好个惯犯钱多宝，竟专挑热血少年下手！即刻查封黑心摊位！少侠明察秋毫，这枚【玄光招降符】与赏银请务必收下，今后本集市每笔交易皆强制核对单价与数量！',
+        text: '好个惯犯钱多宝，竟专挑热血少年下手！即刻查封黑心摊位！少侠明察秋毫，请收下赏银与灵符，今后本集市每笔交易皆强制核对单价与数量！',
       },
     ],
   },
 
   chapter1_epilogue: {
     id: 'chapter1_epilogue',
-    title: '玉符现世 · 九天玄女之谜',
+    title: '黑风破寨 · 古匣初现',
     chapterLabel: '第一章终',
+    backdropImage: '/assets/cg/cg_heifeng_siege.webp',
     lines: [
       {
         speaker: '黑风大当家·张闿',
@@ -105,27 +153,43 @@ export const STORY_SCENES: Record<string, StorySceneDef> = {
       {
         speaker: '旁白',
         side: 'center',
-        text: '黑风大当家倒下之际，怀中滚落出一枚流转着清冷星辉的古老玉符，上面隐约浮现出四个篆字——【九天玄女】。',
-      },
-      {
-        speaker: '游侠师父（飞鸽传书）',
-        speakerTitle: '师父',
-        avatarKey: 'hero_ranger',
-        side: 'right',
-        text: '徒儿干得漂亮！看来你已经真正领悟了“控场断大、舍命配合”的回合制精髓。这枚玄女玉符绝非寻常黄巾妖物，背后恐牵扯三国乱世之上的九天秘辛……',
+        text: '黑风寨火光渐息，石坛上静静放着一只刻满古老云雷纹的青铜残匣，似与寻常黄巾之物截然不同。',
       },
       {
         speaker: '旁白',
         side: 'center',
-        text: '【黑风山麓 破关！】三国大地图已为你敞开——即刻移师【小沛城】，结交高顺陷阵营、迎战淮南猛将纪灵！',
+        text: '【第一章·黑风山麓 完】前方【小沛城】已为你开放！寨中尚余不少被胁迫的乡勇与散落军资，你打算如何处置？',
       },
     ],
+    choice: {
+      choiceKey: 'ch1_heifeng_aftermath',
+      prompt: '破寨之后，面对寨中降卒与战利品，你的抉择是？',
+      options: [
+        {
+          id: 'mercy',
+          label: '宽宥降卒，散财济民',
+          subtitle: '仁义 +2 · 乡民敬献【洗髓丹×1】',
+          epilogueText: '受助乡民感激涕零，一位老道士将珍藏的一枚【洗髓丹】郑重赠予了你。',
+          reputationDelta: { benevolence: 2 },
+          rewardItems: [{ itemId: 'xi_sui_dan', quantity: 1 }],
+        },
+        {
+          id: 'spoils',
+          label: '清点秘库，充实军备',
+          subtitle: '威望 +2 · 获 180 铜钱 + 武学残页×2',
+          epilogueText: '你整顿了山寨军库，寻得一批实用军饷与古旧【武学残页】，队伍实力大增。',
+          reputationDelta: { prestige: 2 },
+          rewardGold: 180,
+          rewardItems: [{ itemId: 'wu_xue_can_ye', quantity: 2 }],
+        },
+      ],
+    },
   },
 
   xiaopei_epilogue: {
     id: 'xiaopei_epilogue',
     title: '辕门定局 · 挥师虎牢',
-    chapterLabel: '小沛城终',
+    chapterLabel: '第二章终',
     lines: [
       {
         speaker: '纪灵·三尖猛将',
@@ -135,11 +199,9 @@ export const STORY_SCENES: Record<string, StorySceneDef> = {
         text: '好个懂得抢先手断我刀势的奇才！小沛既不可夺，某且退兵……但前方虎牢关上的那位战神残影，可远比我棘手百倍！',
       },
       {
-        speaker: '游侠师父（飞鸽传书）',
-        speakerTitle: '师父',
-        avatarKey: 'hero_ranger',
-        side: 'right',
-        text: '徒儿干得漂亮！接下来前往【虎牢关】前，记得把五槽装备穿齐、用洗髓丹给主力随从升升品质——战神吕布的大招可不是闹着玩的！',
+        speaker: '旁白',
+        side: 'center',
+        text: '【第二章·小沛风云 完】徐州危机暂解，天下雄关【虎牢关】已在北方地平线浮现！',
       },
     ],
   },
@@ -147,39 +209,67 @@ export const STORY_SCENES: Record<string, StorySceneDef> = {
   hulao_epilogue: {
     id: 'hulao_epilogue',
     title: '虎牢扬威 · 剑指许昌',
-    chapterLabel: '虎牢关终',
+    chapterLabel: '第三章终',
+    backdropImage: '/assets/cg/cg_hulao_wargod.webp',
     lines: [
       {
         speaker: '虎牢战神·吕布残影',
         speakerTitle: '战意消散',
         avatarKey: 'boss_lvbu_shadow',
         side: 'right',
-        text: '痛快！能接连破我无双画戟、又敢以命换命与我硬拼者，天下寥寥！去【许昌城】吧，真正拨弄乱世棋局的人，藏在天命密阁之中……',
+        text: '痛快！能接连破我无双画戟、又敢以命换命与我硬拼者，天下寥寥！往【许昌城】去吧，中原棋局才刚刚开始……',
       },
       {
         speaker: '旁白',
         side: 'center',
-        text: '虎牢关战意散去，怀中的玄女玉符竟骤然发烫，隐隐指向东南方的曹魏都城——【许昌城】已正式解锁！',
+        text: '【第三章·虎牢雄关 完】雄关烽烟渐散，曹魏都城【许昌城】正式解锁！',
       },
     ],
+    choice: {
+      choiceKey: 'ch3_hulao_reflection',
+      prompt: '战神残影散去之际，你凝望城楼上遗留的戟痕，心中领悟了什么？',
+      options: [
+        {
+          id: 'might',
+          label: '敬重绝世武勇，磨砺筋骨',
+          subtitle: '威望 +2 · 获稀缺【洗髓丹×2】',
+          epilogueText: '你在战神戟意中悟得炼体门径，并拾获两枚战阵遗落的稀缺【洗髓丹】！',
+          reputationDelta: { prestige: 2 },
+          rewardItems: [{ itemId: 'xi_sui_dan', quantity: 2 }],
+        },
+        {
+          id: 'strategy',
+          label: '细推阵法破绽，研习武艺',
+          subtitle: '智谋 +2 · 获【武学残页×4】',
+          epilogueText: '你冷静拆解了虎牢攻防之妙，在城楼兵书架间拓印下四张珍贵【武学残页】！',
+          reputationDelta: { wisdom: 2 },
+          rewardItems: [{ itemId: 'wu_xue_can_ye', quantity: 4 }],
+        },
+      ],
+    },
   },
 
   xuchang_epilogue: {
     id: 'xuchang_epilogue',
-    title: '星辉照天 · 九天玄女之约',
-    chapterLabel: '许昌城终',
+    title: '许昌密阁 · 风云再起',
+    chapterLabel: '第四章终',
     lines: [
       {
-        speaker: '许昌·玄女秘使',
-        speakerTitle: '收圭赞叹',
+        speaker: '司马暗卫·许都监军',
+        speakerTitle: '收阵颔首',
         avatarKey: 'boss_xuchang_envoy',
         side: 'right',
-        text: '以凡人之躯，集魏蜀吴群雄之智破我九天星陨阵……你确有资格面见真主。这半枚星辰玉圭便交予你了。',
+        text: '好精妙的四阵营控场与续航配合……难怪能一路闯过小沛与虎牢关。这卷官渡布防密报便归你了。',
       },
       {
         speaker: '旁白',
         side: 'center',
-        text: '两枚玉符轰然合璧，一道清冷玄光直冲霄汉！遥远星海之上，【九天玄女】的真容似乎正在云端凝望这场乱世……后续【赤壁古战场】与【终章·九天玄女宫】敬请期待！',
+        text: '密阁深处的青铜古匣忽然轻鸣了一声，却依旧紧闭未启——乱世才走过不到一半，官渡、赤壁、荆襄、五丈原仍在前方静候……',
+      },
+      {
+        speaker: '旁白',
+        side: 'center',
+        text: '【第四章·许昌暗流 完】你已打通当前全部四章主线！不妨前往【过关斩将 · 爬塔】磨炼无双/神品与化境绝学，迎接后续第五章「官渡鏖战」直至第九章终章！',
       },
     ],
   },

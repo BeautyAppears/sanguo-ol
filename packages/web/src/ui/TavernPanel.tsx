@@ -3,10 +3,13 @@ import {
   EQUIP_SLOTS,
   getEffectiveSkillDef,
   getMasteryApexNote,
+  getMaxActiveSkillSlots,
   getQualityMeta,
   getSkillMasteryMeta,
+  getUnitPassiveTalent,
   getUnitSkillMastery,
   isEquipmentItem,
+  isPassiveTalentUnlocked,
   ITEMS,
   MAX_PARTY_SIZE,
   SKILLS,
@@ -67,6 +70,8 @@ export function TavernPanel() {
   const [modalUid, setModalUid] = useState<string | null>(null);
   const [trainTab, setTrainTab] = useState<TrainTab>('equip');
   const [slotFilter, setSlotFilter] = useState<EquipSlot | 'all'>('all');
+  // 主动技能槽位已满时用于选择要替换的旧技能
+  const [pendingBookId, setPendingBookId] = useState<string | null>(null);
 
   if (!gameState) return null;
 
@@ -351,13 +356,13 @@ export function TavernPanel() {
                 </div>
               )}
 
-              {/* 浮窗内三标签页切换 */}
+              {/* 浮窗内三标签页切换（精简文案 + whitespace-nowrap 彻底解决手机端换行） */}
               <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                 {(
                   [
                     { id: 'equip', label: '五槽装备', icon: Shield },
-                    { id: 'refine', label: `洗髓升品 (${ownedPills})`, icon: Sparkles },
-                    { id: 'skills', label: `绝技境界 (${ownedPages}页)`, icon: BookOpen },
+                    { id: 'refine', label: `洗髓 (${ownedPills})`, icon: Sparkles },
+                    { id: 'skills', label: `绝技 (${ownedPages}页)`, icon: BookOpen },
                   ] as const
                 ).map((t) => {
                   const Icon = t.icon;
@@ -366,15 +371,18 @@ export function TavernPanel() {
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setTrainTab(t.id)}
-                      className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold transition tabular-nums ${
+                      onClick={() => {
+                        setTrainTab(t.id);
+                        setPendingBookId(null);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-bold transition tabular-nums sm:text-xs ${
                         active
                           ? 'bg-[#b8332a] text-white shadow'
                           : 'bg-[#322a24] text-[#d6cbb7]'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5" />
-                      {t.label}
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.label}</span>
                     </button>
                   );
                 })}
@@ -507,9 +515,40 @@ export function TavernPanel() {
                 </div>
               )}
 
-              {/* 2. 洗髓升品面板 */}
-              {trainTab === 'refine' && (
-                <div className="space-y-3 rounded-xl border border-[#e0d2b6] bg-white p-4">
+              {/* 2. 洗髓升品面板（含无双专属被动与神品第4绝技槽里程碑展示） */}
+              {trainTab === 'refine' && (() => {
+                const talent = getUnitPassiveTalent(modalUnit.templateId, modalUnit.heroClassId);
+                const talentActive = isPassiveTalentUnlocked(modalUnit.quality);
+                const maxSlots = getMaxActiveSkillSlots(modalUnit.quality);
+                return (
+                <div className="space-y-3">
+                  {/* 无双被动天赋 & 神品技能槽里程碑卡片 */}
+                  <div
+                    className={`rounded-xl border p-3 text-xs ${
+                      talentActive
+                        ? 'border-purple-400 bg-purple-50 text-purple-950'
+                        : 'border-[#dfd0b3] bg-[#fcf8ee] text-[#5c4f41]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-extrabold">
+                        无双专属被动：【{talent.name}】
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                          talentActive ? 'bg-purple-600 text-white' : 'bg-[#e6dac2] text-[#6e5c4a]'
+                        }`}
+                      >
+                        {talentActive ? '已觉醒生效' : '晋升无双解锁'}
+                      </span>
+                    </div>
+                    <p className="mt-1 leading-relaxed">{talent.description}</p>
+                    <p className="mt-1.5 font-bold text-[#8c5a2b] tabular-nums">
+                      主动绝技携行槽位：{maxSlots} 槽（{maxSlots >= 4 ? '神品满槽已解锁！' : '晋升【神品】解锁第 4 槽！'}）
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[#e0d2b6] bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <QualityBadge quality={modalUnit.quality} />
@@ -594,11 +633,13 @@ export function TavernPanel() {
                     </>
                   ) : (
                     <div className="rounded-xl bg-amber-50 p-4 text-center text-sm font-bold text-amber-900">
-                      ★ 【{modalUnit.name}】已登临绝世【神品】，全属性享受 162% 终极加成！
+                      ★ 【{modalUnit.name}】已登临绝世【神品】，全属性 162% + 无双被动 + 4 主动绝技槽全面觉醒！
                     </div>
                   )}
+                  </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* 3. 绝技四重境界升级（入门 → 精通 → 大成 → 化境）与技能书研习 */}
               {trainTab === 'skills' && (
@@ -721,7 +762,7 @@ export function TavernPanel() {
                                         }
                                         className="rounded-lg border border-[#c68b2c] bg-[#fdf4df] px-2.5 py-1.5 text-xs font-bold text-[#783f04] active:scale-95 disabled:opacity-40"
                                       >
-                                        研读残页 +45熟练（余{ownedPages}）
+                                        研读残页 +25熟练（余{ownedPages}）
                                       </button>
                                       {matchingBook && (
                                         <button
@@ -731,7 +772,7 @@ export function TavernPanel() {
                                           }
                                           className="rounded-lg bg-[#2a6f4e] px-2.5 py-1.5 text-xs font-bold text-white active:scale-95"
                                         >
-                                          用同名秘卷 +120熟练
+                                          用同名秘卷 +90熟练
                                         </button>
                                       )}
                                     </>
@@ -748,10 +789,14 @@ export function TavernPanel() {
                       })}
                   </div>
 
-                  {/* 行囊新技能书研习区 */}
+                  {/* 行囊新技能书研习区（支持 3 槽上限 / 神品 4 槽，满槽可替换旧技） */}
                   <div className="border-t border-[#dfd0b3] pt-3">
-                    <div className="mb-2 text-xs font-bold text-[#5c4f41]">
-                      行囊技能书（学习新绝技）：
+                    <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#5c4f41] tabular-nums">
+                      <span>行囊技能书（学习新绝技）：</span>
+                      <span>
+                        已携 {modalUnit.skillIds.filter((id) => id !== 'basic_attack').length}/
+                        {getMaxActiveSkillSlots(modalUnit.quality)} 槽
+                      </span>
                     </div>
                     {skillBooks.length === 0 ? (
                       <p className="rounded-xl border border-dashed border-[#d8c8a8] bg-white p-3 text-center text-xs text-[#8a7965]">
@@ -764,28 +809,64 @@ export function TavernPanel() {
                             item.teachesSkillId && modalUnit.skillIds.includes(item.teachesSkillId),
                           );
                           const sk = item.teachesSkillId ? SKILLS[item.teachesSkillId] : null;
+                          const activeList = modalUnit.skillIds.filter((id) => id !== 'basic_attack');
+                          const slotsFull =
+                            activeList.length >= getMaxActiveSkillSlots(modalUnit.quality);
+                          const isReplacingThis = pendingBookId === item.id;
+
                           return (
                             <div
                               key={item.id}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-[#d6a95e] bg-[#fffaf0] p-2.5"
+                              className="rounded-xl border border-[#d6a95e] bg-[#fffaf0] p-2.5"
                             >
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-[#5c3d15]">
-                                  {item.name}{' '}
-                                  <span className="text-[11px] text-[#8a6d43] tabular-nums">×{qty}</span>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-[#5c3d15]">
+                                    {item.name}{' '}
+                                    <span className="text-[11px] text-[#8a6d43] tabular-nums">×{qty}</span>
+                                  </div>
+                                  <p className="mt-0.5 line-clamp-1 text-[11px] text-[#5c4f41]">
+                                    {sk?.description ?? item.description}
+                                  </p>
                                 </div>
-                                <p className="mt-0.5 line-clamp-1 text-[11px] text-[#5c4f41]">
-                                  {sk?.description ?? item.description}
-                                </p>
+                                <button
+                                  type="button"
+                                  disabled={alreadyLearned}
+                                  onClick={() => {
+                                    if (slotsFull) {
+                                      setPendingBookId(isReplacingThis ? null : item.id);
+                                    } else {
+                                      doLearnSkillBook(modalUnit.uid, item.id);
+                                    }
+                                  }}
+                                  className="shrink-0 rounded-lg bg-[#b8332a] px-3 py-1.5 text-xs font-bold text-white active:scale-95 disabled:bg-[#c8beae] disabled:text-[#6d6256]"
+                                >
+                                  {alreadyLearned ? '已习得' : slotsFull ? '替换学习' : '学习'}
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                disabled={alreadyLearned}
-                                onClick={() => doLearnSkillBook(modalUnit.uid, item.id)}
-                                className="shrink-0 rounded-lg bg-[#b8332a] px-3 py-1.5 text-xs font-bold text-white active:scale-95 disabled:bg-[#c8beae] disabled:text-[#6d6256]"
-                              >
-                                {alreadyLearned ? '已习得' : '学习'}
-                              </button>
+
+                              {isReplacingThis && (
+                                <div className="mt-2 border-t border-[#e7d4b1] pt-2">
+                                  <p className="mb-1.5 text-[11px] font-bold text-[#8c5a2b]">
+                                    槽位已满（神品可解锁第 4 槽），请选择要替换的旧绝技：
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {activeList.map((oldId) => (
+                                      <button
+                                        key={oldId}
+                                        type="button"
+                                        onClick={() => {
+                                          doLearnSkillBook(modalUnit.uid, item.id, oldId);
+                                          setPendingBookId(null);
+                                        }}
+                                        className="rounded-lg border border-rose-400 bg-white px-2 py-1 text-[11px] font-bold text-rose-800 active:scale-95"
+                                      >
+                                        替换「{SKILLS[oldId]?.name ?? oldId}」
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}

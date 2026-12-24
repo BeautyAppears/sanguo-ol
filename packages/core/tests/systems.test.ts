@@ -104,7 +104,8 @@ describe('城镇系统、师徒与集市防骗检测', () => {
     state = eqRes.state;
     expect(state.roster[0].weaponId).toBe('weapon_bronze_blade');
 
-    const bookRes = learnSkillBook(state, heroUid, 'book_hua_di');
+    // 医仙自带 3 主动绝技已满 3 槽，指定替换一个旧绝技即可顺利研习新秘卷
+    const bookRes = learnSkillBook(state, heroUid, 'book_hua_di', 'feng_yan_chen_mo');
     state = bookRes.state;
     expect(state.roster[0].skillIds).toContain('hua_di_cheng_lao');
 

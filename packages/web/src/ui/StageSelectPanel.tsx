@@ -20,12 +20,14 @@ import {
   Sparkles,
   Store,
   Swords,
+  Trophy,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import { FactionBadge } from '../components/FactionBadge.js';
 import { useGameStore } from '../stores/useGameStore.js';
 import { RegionShopSection } from './RegionShopSection.js';
+import { TowerModal } from './TowerModal.js';
 import { WorldMapModal } from './WorldMapModal.js';
 
 type RegionSubTab = 'main' | 'quests' | 'shop';
@@ -34,6 +36,7 @@ export function StageSelectPanel() {
   const { gameState, startStageBattle, doClaimSideQuest, doSwitchRegion } = useGameStore();
   const [subTab, setSubTab] = useState<RegionSubTab>('main');
   const [showWorldMap, setShowWorldMap] = useState(false);
+  const [showTower, setShowTower] = useState(false);
 
   const activeRegionId = gameState?.currentRegionId ?? 'heifeng';
   const regionStages = getStagesByRegion(activeRegionId);
@@ -98,14 +101,24 @@ export function StageSelectPanel() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowWorldMap(true)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#fde047]/70 bg-[#b8332a] px-3.5 py-2 text-xs font-extrabold text-white shadow-md active:scale-95 sm:text-sm"
-            >
-              <Compass className="h-4 w-4 text-[#fde047]" />
-              世界大地图
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowTower(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-amber-400/70 bg-[#273147] px-2.5 py-2 text-xs font-extrabold text-[#fde047] shadow active:scale-95 tabular-nums"
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                爬塔{gameState.tower?.highestFloor ? `·${gameState.tower.highestFloor}层` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWorldMap(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#fde047]/70 bg-[#b8332a] px-3 py-2 text-xs font-extrabold text-white shadow-md active:scale-95"
+              >
+                <Compass className="h-4 w-4 text-[#fde047]" />
+                世界地图
+              </button>
+            </div>
           </div>
 
           {/* 随机云游奇遇商人实时提醒条 */}
@@ -457,6 +470,9 @@ export function StageSelectPanel() {
         onClose={() => setShowWorldMap(false)}
         onOpenShopAfterTravel={() => setSubTab('shop')}
       />
+
+      {/* 「过关斩将 · 爬塔试炼」独立浮窗 */}
+      <TowerModal open={showTower} onClose={() => setShowTower(false)} />
     </div>
   );
 }

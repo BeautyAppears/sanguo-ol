@@ -1,21 +1,24 @@
 import { getItemDef, ITEMS } from '../data/items.js';
 import { getEffectiveSkillDef, getSkillMasteryMeta } from '../data/mastery.js';
-import { getQualityMeta } from '../data/quality.js';
 import { getSkillDef } from '../data/skills.js';
 import { getStageDef } from '../data/stages.js';
+import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
+import { getTowerFloorDef } from '../data/tower.js';
 import { getUnitTemplate } from '../data/units.js';
+import { runStatPipeline } from '../systems/statPipeline.js';
 import { deepClone } from '../utils/clone.js';
 import type {
   BaseStats,
   BattleCommand,
   BattleEvent,
+  BattleModeConfig,
   BattleReward,
   BattleState,
   BattleUnit,
-  EquipSlot,
   RosterUnit,
   SkillDef,
   SkillMasteryTier,
+  StageEnemySpawn,
   StatusType,
 } from '../types/index.js';
 
@@ -23,38 +26,14 @@ export type RngFn = () => number;
 
 const defaultRng: RngFn = () => Math.random();
 
-const ALL_EQUIP_SLOTS: EquipSlot[] = ['weapon', 'helmet', 'armor', 'bracer', 'boots'];
-
-/** 计算随从（含等级成长、品质倍率与 5 槽位装备）的有效面板属性，供驿馆与战场统一复用 */
+/** 统一走可插拔属性修饰器管线（基础成长 × 品质 → 五槽装备 → 无双被动 → 预留坐骑/羁绊） */
 export function computeRosterUnitStats(unit: RosterUnit): BaseStats {
-  const levelOffset = Math.max(0, unit.level - 1);
-  const qMul = getQualityMeta(unit.quality).statMultiplier;
-  const stats: BaseStats = {
-    maxHp: Math.round((unit.baseStats.maxHp + unit.growthPerLevel.maxHp * levelOffset) * qMul),
-    maxMp: Math.round((unit.baseStats.maxMp + unit.growthPerLevel.maxMp * levelOffset) * qMul),
-    atk: Math.round((unit.baseStats.atk + unit.growthPerLevel.atk * levelOffset) * qMul),
-    def: Math.round((unit.baseStats.def + unit.growthPerLevel.def * levelOffset) * qMul),
-    spd: Math.round((unit.baseStats.spd + unit.growthPerLevel.spd * levelOffset) * (1 + (qMul - 1) * 0.45)),
-  };
+  return runStatPipeline(unit);
+}
 
-  const eqMap: Partial<Record<EquipSlot, string>> = {
-    ...(unit.equipment ?? {}),
-  };
-  if (!eqMap.weapon && unit.weaponId) eqMap.weapon = unit.weaponId;
-  if (!eqMap.armor && unit.armorId) eqMap.armor = unit.armorId;
-
-  for (const slot of ALL_EQUIP_SLOTS) {
-    const eqId = eqMap[slot];
-    if (!eqId) continue;
-    const bonus = ITEMS[eqId]?.statBonus;
-    if (!bonus) continue;
-    stats.maxHp += bonus.maxHp ?? 0;
-    stats.maxMp += bonus.maxMp ?? 0;
-    stats.atk += bonus.atk ?? 0;
-    stats.def += bonus.def ?? 0;
-    stats.spd += bonus.spd ?? 0;
-  }
-  return stats;
+function getActiveUnitTalent(unit: BattleUnit) {
+  if (!isPassiveTalentUnlocked(unit.quality)) return null;
+  return getUnitPassiveTalent(unit.templateId, unit.heroClassId);
 }
 
 function computeTemplateStats(templateId: string, level: number): BaseStats {
@@ -155,19 +134,34 @@ function checkBattleOutcome(state: BattleState, events: BattleEvent[], rng: RngF
   if (!enemiesAlive) {
     state.phase = 'victory';
     state.activeUnitId = null;
-    const stage = getStageDef(state.stageId);
-    const items: Array<{ itemId: string; quantity: number }> = [];
-    for (const drop of stage.dropItems ?? []) {
-      if (rng() <= drop.chance) {
-        items.push({ itemId: drop.itemId, quantity: drop.quantity });
+
+    let reward: BattleReward;
+    if (state.mode === 'tower' && state.towerFloor) {
+      const floorDef = getTowerFloorDef(state.towerFloor);
+      reward = {
+        gold: floorDef.rewardGold,
+        exp: floorDef.rewardExp,
+        items: [],
+        capturedUnits: [],
+      };
+    } else if (state.mode === 'pvp') {
+      reward = { gold: 120, exp: 80, items: [], capturedUnits: [] };
+    } else {
+      const stage = getStageDef(state.stageId);
+      const items: Array<{ itemId: string; quantity: number }> = [];
+      for (const drop of stage.dropItems ?? []) {
+        if (rng() <= drop.chance) {
+          items.push({ itemId: drop.itemId, quantity: drop.quantity });
+        }
       }
+      reward = {
+        gold: stage.rewardGold,
+        exp: stage.rewardExp,
+        items,
+        capturedUnits: state.capturedTemplates.map((c) => ({ ...c })),
+      };
     }
-    const reward: BattleReward = {
-      gold: stage.rewardGold,
-      exp: stage.rewardExp,
-      items,
-      capturedUnits: state.capturedTemplates.map((c) => ({ ...c })),
-    };
+
     state.reward = reward;
     addLog(state, events, `大获全胜！获得 ${reward.gold} 铜钱、${reward.exp} 经验。`);
     events.push({ type: 'battle_end', outcome: 'victory', reward });
@@ -267,15 +261,17 @@ function tickStatusesOnTurnEnd(unit: BattleUnit): void {
   unit.statuses = unit.statuses.filter((s) => s.remainingTurns > 0);
 }
 
-/** 创建一场全新回合制战斗 */
-export function createBattle(
+/**
+ * 通用战斗构造器（底层底座）：
+ * 将回合制战斗彻底与主线关卡解耦，统一支撑「主线关卡」「过关斩将爬塔」「演武 PK」三种模式。
+ */
+export function createBattleFromRoster(
   partyUnits: RosterUnit[],
-  stageId: string,
+  enemySpawns: StageEnemySpawn[],
   inventory: Record<string, number>,
+  config: BattleModeConfig,
   rng: RngFn = defaultRng,
 ): { state: BattleState; events: BattleEvent[] } {
-  const stage = getStageDef(stageId);
-
   const allies: BattleUnit[] = partyUnits.slice(0, 4).map((ru, index) => {
     const stats = computeRosterUnitStats(ru);
     const hp = Math.max(1, Math.min(stats.maxHp, ru.hp > 0 ? ru.hp : stats.maxHp));
@@ -290,6 +286,7 @@ export function createBattle(
       side: 'ally',
       slotIndex: index,
       isHero: ru.isHero,
+      heroClassId: ru.heroClassId,
       isBoss: false,
       isElite: false,
       capturable: false,
@@ -315,7 +312,7 @@ export function createBattle(
     };
   });
 
-  const enemies: BattleUnit[] = stage.enemies.map((spawn, index) => {
+  const enemies: BattleUnit[] = enemySpawns.map((spawn, index) => {
     const tpl = getUnitTemplate(spawn.templateId);
     const stats = computeTemplateStats(spawn.templateId, spawn.level);
     return {
@@ -330,7 +327,7 @@ export function createBattle(
       isHero: false,
       isBoss: Boolean(tpl.isBoss),
       isElite: Boolean(tpl.isElite),
-      capturable: tpl.capturable,
+      capturable: config.allowCapture ? tpl.capturable : false,
       captureBaseRate: tpl.captureBaseRate ?? 0.45,
       level: spawn.level,
       hp: stats.maxHp,
@@ -353,9 +350,13 @@ export function createBattle(
 
   const units = [...allies, ...enemies];
   const state: BattleState = {
-    battleId: `battle_${Date.now()}_${stageId}`,
-    stageId: stage.id,
-    stageName: stage.name,
+    battleId: `battle_${Date.now()}_${config.stageId}`,
+    mode: config.mode,
+    allowCapture: config.allowCapture,
+    allowItems: config.allowItems,
+    towerFloor: config.towerFloor,
+    stageId: config.stageId,
+    stageName: config.battleTitle,
     round: 1,
     phase: 'player_input',
     turnOrder: buildTurnOrder(units),
@@ -369,9 +370,56 @@ export function createBattle(
   };
 
   const events: BattleEvent[] = [{ type: 'round_start', round: 1 }];
-  addLog(state, events, `【${stage.name}】开战！敌阵已列，请运筹帷幄！`);
+  addLog(state, events, `【${config.battleTitle}】开战！敌阵已列，请运筹帷幄！`);
   advanceToNextActor(state, events, rng);
   return { state, events };
+}
+
+/** 创建一场主线/野外关卡回合制战斗 */
+export function createBattle(
+  partyUnits: RosterUnit[],
+  stageId: string,
+  inventory: Record<string, number>,
+  rng: RngFn = defaultRng,
+): { state: BattleState; events: BattleEvent[] } {
+  const stage = getStageDef(stageId);
+  return createBattleFromRoster(
+    partyUnits,
+    stage.enemies,
+    inventory,
+    {
+      mode: 'stage',
+      battleTitle: stage.name,
+      stageId: stage.id,
+      allowCapture: true,
+      allowItems: true,
+    },
+    rng,
+  );
+}
+
+/** 创建一场「过关斩将 · 爬塔」试炼战斗（禁招降，专注阵容策略验证） */
+export function createTowerBattle(
+  partyUnits: RosterUnit[],
+  floor: number,
+  inventory: Record<string, number>,
+  rng: RngFn = defaultRng,
+): { state: BattleState; events: BattleEvent[] } {
+  const floorDef = getTowerFloorDef(floor);
+  return createBattleFromRoster(
+    partyUnits,
+    floorDef.enemies,
+    inventory,
+    {
+      mode: 'tower',
+      battleTitle: `过关斩将 · ${floorDef.title}`,
+      stageId: `tower_floor_${floorDef.floor}`,
+      allowCapture: false,
+      allowItems: true,
+      towerFloor: floorDef.floor,
+    },
+    rng,
+  );
 }
 
 function resolveSkillTargets(
@@ -453,9 +501,15 @@ function performSkill(
   });
   addLog(state, events, `${actor.name} 施展【${displaySkillName}】！`);
 
-  // 舍命一击自损生命结算（至少留 1 点血，避免直接暴毙但需要队友及时抬血）
+  const actorTalent = actor.side === 'ally' ? getActiveUnitTalent(actor) : null;
+
+  // 舍命一击自损生命结算（受无双天赋「破釜沉舟」减免，且保底留 1 点血）
   if (skill.selfMaxHpCostPercent && skill.selfMaxHpCostPercent > 0) {
-    const rawSelfCost = Math.max(1, Math.round(actor.maxHp * skill.selfMaxHpCostPercent));
+    const costPercent = Math.max(
+      0.1,
+      skill.selfMaxHpCostPercent - (actorTalent?.sacrificeSelfCostReduce ?? 0),
+    );
+    const rawSelfCost = Math.max(1, Math.round(actor.maxHp * costPercent));
     const actualSelfCost = Math.min(Math.max(0, actor.hp - 1), rawSelfCost);
     if (actualSelfCost > 0) {
       actor.hp -= actualSelfCost;
@@ -471,7 +525,7 @@ function performSkill(
 
   const effectiveAtk = getEffectiveAtk(actor);
 
-  // 治疗 / 护盾增益类技能
+  // 治疗 / 护盾增益类技能（无双天赋「妙手回春」可将溢出治疗转为护盾）
   if (skill.kind === 'heal') {
     for (const target of targets) {
       if (skill.power > 0) {
@@ -479,8 +533,16 @@ function performSkill(
         const before = target.hp;
         target.hp = Math.min(target.maxHp, target.hp + healAmt);
         const actualHeal = target.hp - before;
+        const overflow = Math.max(0, healAmt - actualHeal);
         events.push({ type: 'heal', actorId: actor.uid, targetId: target.uid, amount: actualHeal > 0 ? actualHeal : healAmt });
         addLog(state, events, `${target.name} 恢复了 ${actualHeal > 0 ? actualHeal : healAmt} 点生命。`);
+
+        if (overflow > 0 && actorTalent?.overhealShieldRatio) {
+          const shieldBonus = Math.max(8, Math.round(overflow * actorTalent.overhealShieldRatio));
+          applyOrRefreshStatus(target, 'shield', 2, shieldBonus, actor.uid);
+          events.push({ type: 'status_applied', targetId: target.uid, status: 'shield', duration: 2 });
+          addLog(state, events, `【妙手回春】溢出治疗化作 ${shieldBonus} 点护盾守护 ${target.name}！`);
+        }
       }
       for (const eff of skill.effects ?? []) {
         if (rng() <= eff.chance) {
@@ -493,16 +555,48 @@ function performSkill(
     return;
   }
 
+  // 敌方群体攻击时检查我方是否有存活无双【陷阵死志】为全队减伤
+  const isAoeAttack = skill.targetType === 'all_enemies';
+  const defenderSideTeamAoeReduce = isAoeAttack
+    ? state.units
+        .filter((u) => u.side !== actor.side && u.alive && u.side === 'ally')
+        .reduce((maxRed, u) => Math.max(maxRed, getActiveUnitTalent(u)?.teamAoeDamageReduce ?? 0), 0)
+    : 0;
+
   // 进攻 / 控制 / 舍命百分比类技能
   const hits = skill.hits ?? 1;
   for (const target of targets) {
     if (!target.alive) continue;
+    const targetTalent = target.side === 'ally' ? getActiveUnitTalent(target) : null;
 
     for (let h = 0; h < hits; h += 1) {
       if (!target.alive) break;
       const defenseFactor = hasStatus(target, 'defenseDown') ? 1.3 : 1.0;
       const isCrit = rng() < 0.12;
       const critFactor = isCrit ? 1.3 : 1.0;
+
+      // 无双被动增伤与减伤修饰
+      let talentAtkMul = 1.0;
+      if (skill.kind === 'magic' && actorTalent?.magicDamageBonus) {
+        talentAtkMul += actorTalent.magicDamageBonus;
+      }
+      const targetHasDebuff = target.statuses.some(
+        (s) =>
+          s.remainingTurns > 0 &&
+          (s.type === 'stun' ||
+            s.type === 'silence' ||
+            s.type === 'imprison' ||
+            s.type === 'burn' ||
+            s.type === 'defenseDown'),
+      );
+      if (targetHasDebuff && actorTalent?.debuffedTargetDamageBonus) {
+        talentAtkMul += actorTalent.debuffedTargetDamageBonus;
+      }
+
+      let targetDefMul = 1.0 - defenderSideTeamAoeReduce;
+      if (targetTalent?.lowHpDamageReduce && target.hp / target.maxHp < 0.5) {
+        targetDefMul *= 1 - targetTalent.lowHpDamageReduce;
+      }
 
       let rawDmg: number;
       let isPercent = false;
@@ -513,10 +607,13 @@ function performSkill(
           : skill.targetMaxHpPercent;
         const percentPart = Math.round(target.maxHp * hpRatio);
         const atkPart = Math.round(effectiveAtk * skill.power);
-        rawDmg = Math.round((percentPart + atkPart) * defenseFactor);
+        rawDmg = Math.round((percentPart + atkPart) * defenseFactor * targetDefMul);
       } else {
         const base = Math.max(8, effectiveAtk * skill.power - target.def * 0.48);
-        rawDmg = Math.max(6, Math.round(base * (0.94 + rng() * 0.12) * defenseFactor * critFactor));
+        rawDmg = Math.max(
+          6,
+          Math.round(base * (0.94 + rng() * 0.12) * defenseFactor * critFactor * talentAtkMul * targetDefMul),
+        );
       }
 
       const finalDmg = absorbWithShield(target, rawDmg);
@@ -543,6 +640,25 @@ function performSkill(
       );
     }
 
+    // 无双天赋【暗影轻身】：普通攻击概率触发 65% 威力追击
+    if (
+      skill.kind === 'basic' &&
+      target.alive &&
+      actorTalent?.basicFollowUpChance &&
+      rng() <= actorTalent.basicFollowUpChance
+    ) {
+      const followRaw = Math.max(8, Math.round((effectiveAtk * 0.65 - target.def * 0.35) * 1.0));
+      const followFinal = absorbWithShield(target, followRaw);
+      target.hp = Math.max(0, target.hp - followFinal);
+      const killed = target.hp <= 0;
+      if (killed) {
+        target.alive = false;
+        target.charging = undefined;
+      }
+      events.push({ type: 'damage', actorId: actor.uid, targetId: target.uid, amount: followFinal, killed });
+      addLog(state, events, `【暗影轻身】${actor.name} 迅捷追击，追加 ${followFinal} 点伤害！`);
+    }
+
     if (!target.alive) continue;
 
     // 结算技能附加状态与【打断 BOSS 蓄力大招】核心机制
@@ -557,7 +673,6 @@ function performSkill(
       if (canInterruptCharge && target.controlResilience === 0) {
         hitChance = 1.0;
       } else if (target.isBoss && isHardControl && target.controlResilience > 0) {
-        // BOSS 刚被打断过处于短暂控制韧性期，防止无脑永控
         hitChance = canInterruptCharge ? 0.55 : 0.25;
       }
 
@@ -577,7 +692,6 @@ function performSkill(
         if (canInterruptCharge && target.charging) {
           const brokenName = target.charging.name;
           target.charging = undefined;
-          // 打断大招给予 1 回合破防窗口，同时 BOSS 获得 1 回合短暂控制韧性
           applyOrRefreshStatus(target, 'defenseDown', 2, undefined, actor.uid);
           target.controlResilience = 1;
           events.push({
@@ -592,6 +706,17 @@ function performSkill(
             events,
             `★ 破招打断！${actor.name} 成功打断了 ${target.name} 的蓄力大招【${brokenName}】，令其陷入【破防】！`,
           );
+
+          // 无双天赋【洞若观火】：打断 BOSS 大招回复我方全体真气
+          if (actorTalent?.interruptTeamMpRestore) {
+            const mpGain = actorTalent.interruptTeamMpRestore;
+            for (const ally of state.units) {
+              if (ally.side === actor.side && ally.alive) {
+                ally.mp = Math.min(ally.maxMp, ally.mp + mpGain);
+              }
+            }
+            addLog(state, events, `【洞若观火】破招回气，我方全体回复 ${mpGain} 点真气！`);
+          }
         }
       } else {
         events.push({
