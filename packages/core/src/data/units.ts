@@ -53,9 +53,9 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
     faction: 'qun',
     capturable: true,
     captureBaseRate: 0.6,
-    // 精准校准：新手孤身 Lv.1 纯平 A 打两只草寇必败（连败 2 次触发无名侠客赠双盗贼奇遇），善用技能/药可险胜
-    baseStats: { maxHp: 138, maxMp: 35, atk: 26, def: 10, spd: 18 },
-    growthPerLevel: { maxHp: 20, maxMp: 5, atk: 4, def: 2, spd: 2 },
+    // 精准数值平衡：官道破贼 2 只草寇确保「孤身纯平 A 100% 必败」，但「善用技能+金疮药」4 职业均可单挑过关
+    baseStats: { maxHp: 146, maxMp: 45, atk: 30, def: 11, spd: 18 },
+    growthPerLevel: { maxHp: 20, maxMp: 6, atk: 4, def: 2, spd: 2 },
     skillIds: ['basic_attack', 'po_jia_zhan'],
     appearance: {
       textureKey: 'unit_thug',

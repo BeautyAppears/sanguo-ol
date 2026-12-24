@@ -11,8 +11,8 @@ export const ALL_STAGES: StageDef[] = [
     subtitle: '双盗贼首秀 · 牛刀小试',
     recommendedLevel: 1,
     isRepeatable: true,
-    description: '刚得游侠师父相赠两位绿林盗贼，正好拿官道旁作乱的山林草寇试试身手！',
-    tacticalHint: '绿林盗贼速度快、双刺伤害高；把草寇打到残血后可尝试【招降】，也可开启顶部【自动】轻松刷怪。',
+    description: '官道旁两名凶悍的山林草寇正截路劫掠，孤身一人若只顾平砍硬拼极易吃亏！',
+    tacticalHint: '善用【绝技】与背包里的【金疮药】即可单挑破贼；若一时落败也别气馁，乱世街头自有奇遇相逢。',
     enemies: [
       { templateId: 'mountain_thug', level: 1 },
       { templateId: 'mountain_thug', level: 1 },

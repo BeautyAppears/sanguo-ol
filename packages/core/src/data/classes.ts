@@ -46,7 +46,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     faction: 'wu',
     summary: '团队续航基石，擅长【回春术】与【青囊济世】，与舍命一击随从组成经典卖血续航流。',
     recommendedRole: '治疗续航与稳控',
-    baseStats: { maxHp: 185, maxMp: 100, atk: 28, def: 16, spd: 22 },
+    baseStats: { maxHp: 190, maxMp: 105, atk: 30, def: 17, spd: 22 },
     growthPerLevel: { maxHp: 28, maxMp: 14, atk: 5, def: 3, spd: 3 },
     starterSkillIds: ['basic_attack', 'hui_chun_shu', 'qing_nang_ji_shi', 'feng_yan_chen_mo'],
     appearance: {

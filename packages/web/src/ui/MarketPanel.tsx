@@ -134,19 +134,19 @@ export function MarketPanel() {
     inspectItem?.teachesSkillId ? SKILLS[inspectItem.teachesSkillId] : null;
 
   return (
-    <div className="space-y-3">
+    <div className="w-full min-w-0 space-y-3 overflow-x-hidden">
       {/* 一行精简防骗顶栏 + 刷新按钮 */}
       <div className="flex items-center justify-between gap-2 rounded-xl border border-[#d8c8a8] bg-[#fcf8ee] px-3 py-2 shadow-sm">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <h2 className="font-title text-base text-[#1e1915]">自由集市</h2>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="font-title shrink-0 text-base text-[#1e1915]">自由集市</h2>
             {gameState.flags.scamMerchantExposed ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
                 <ShieldCheck className="h-3 w-3" />
                 已打假
               </span>
             ) : (
-              <span className="truncate text-xs text-[#6e5c4a]">玩家交易行 · 点商品看效果</span>
+              <span className="min-w-0 truncate text-xs text-[#6e5c4a]">玩家交易行 · 点商品看效果</span>
             )}
           </div>
         </div>
@@ -161,7 +161,7 @@ export function MarketPanel() {
       </div>
 
       {/* 横向商品分类筛选栏 */}
-      <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+      <div className="no-scrollbar flex w-full max-w-full gap-1.5 overflow-x-auto pb-0.5">
         {filterTabs.map((tab) => {
           const active = activeFilter === tab.id;
           return (
@@ -198,7 +198,7 @@ export function MarketPanel() {
           该分类当前暂无摊位，可点击右上角【换一批】刷新集市。
         </div>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {visibleEntries.map(({ listing, alert }) => {
             const item = ITEMS[listing.itemId];
             if (!item) return null;
@@ -217,7 +217,7 @@ export function MarketPanel() {
                     setInspecting({ listing, alert });
                   }
                 }}
-                className={`flex cursor-pointer flex-col justify-between rounded-xl border-2 px-3 py-2.5 text-left shadow-sm transition active:scale-[0.99] ${
+                className={`flex w-full min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-xl border-2 px-3 py-2.5 text-left shadow-sm transition active:scale-[0.99] ${
                   listing.exposed
                     ? 'border-emerald-400/60 bg-emerald-50/70 opacity-75'
                     : isDanger
@@ -274,11 +274,11 @@ export function MarketPanel() {
                   </div>
                 </div>
 
-                {/* 危险摊位防骗警报 */}
+                {/* 危险摊位防骗警报（允许自然换行，既不撑破卡片宽度又能看清完整提示） */}
                 {isDanger && !listing.exposed && (
-                  <div className="mt-1.5 flex items-center gap-1.5 rounded-lg bg-rose-700 px-2 py-1 text-[11px] font-bold text-white">
-                    <Siren className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{alert.reasons[0]}</span>
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-rose-700 px-2 py-1 text-[11px] font-bold leading-snug text-white">
+                    <Siren className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">{alert.reasons[0]}</span>
                   </div>
                 )}
 

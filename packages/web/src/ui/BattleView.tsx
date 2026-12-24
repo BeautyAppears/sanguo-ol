@@ -719,7 +719,23 @@ export function BattleView() {
               </div>
             ) : (
               <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm leading-relaxed text-rose-950">
-                主线强敌硬扛极难取胜！建议先去【四方英杰岭】招降带<strong>沉默 / 眩晕 / 画地成牢</strong>的随从，在 BOSS 蓄力红光亮起时精准打断，再用<strong>舍命一击 + 回春术</strong>稳健取胜！
+                {battleSummary.mode === 'tower' ? (
+                  <>
+                    过关斩将强敌如云！可先回【驿馆】换齐五槽装备、用洗髓丹提升品质或突破绝技境界后再来攀塔！
+                  </>
+                ) : battleSummary.stageId === 'ch1_stage1' ? (
+                  <>
+                    城郊贼寇下手颇狠，<strong>只靠普通攻击很难硬拼过关</strong>！建议善用<strong>【绝技】</strong>控场输出，并在血量偏低时点<strong>【丹药】嗑金疮药</strong>回血；或者满血再试一次，兴许会在官道遇到意想不到的江湖奇遇！
+                  </>
+                ) : battleSummary.stageId.includes('boss') ? (
+                  <>
+                    守关强敌的蓄力大招威力惊人，切忌硬扛！看到红光预警时用<strong>眩晕 / 沉默 / 画地成牢</strong>精准打断，再配合<strong>舍命一击 + 治疗或金疮药</strong>稳健取胜！
+                  </>
+                ) : (
+                  <>
+                    战局一时吃紧！不妨战斗中多运用<strong>绝技控场与金疮药补血</strong>，或回【驿馆】免费休整、给随从换上五槽装备与研习技能书后再战！
+                  </>
+                )}
               </div>
             )}
 

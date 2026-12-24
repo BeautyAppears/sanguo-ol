@@ -65,7 +65,7 @@ export function TownHub() {
   ];
 
   return (
-    <div className="app-min-h flex flex-col bg-[#efe6d2] text-[#1e1915]">
+    <div className="app-min-h flex w-full flex-col overflow-x-hidden bg-[#efe6d2] text-[#1e1915]">
       {/* 顶部高清状态栏 */}
       <header className="sticky top-0 z-30 border-b border-[#3a4254] bg-[#171d29] text-[#f8f4ec] shadow-md safe-top">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-3.5 py-2.5 sm:px-5">
@@ -116,7 +116,7 @@ export function TownHub() {
       </header>
 
       {/* 主内容滚动区 */}
-      <main className="mx-auto w-full max-w-4xl flex-1 px-3 py-3 pb-20 sm:px-5 sm:py-4">
+      <main className="mx-auto w-full min-w-0 max-w-4xl flex-1 px-3 py-3 pb-20 sm:px-5 sm:py-4">
         {townTab === 'stages' && <StageSelectPanel />}
         {townTab === 'tavern' && <TavernPanel />}
         {townTab === 'market' && <MarketPanel />}
