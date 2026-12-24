@@ -1,0 +1,52 @@
+import { lazy, Suspense } from 'react';
+import { useGameStore } from './stores/useGameStore.js';
+import { StoryModal } from './ui/StoryModal.js';
+import { TitleScreen } from './ui/TitleScreen.js';
+import { TownHub } from './ui/TownHub.js';
+
+// 按需懒加载 Phaser 战场模块，使开屏与主城首屏加载更轻量迅捷
+const BattleView = lazy(() =>
+  import('./ui/BattleView.js').then((mod) => ({ default: mod.BattleView })),
+);
+
+export function App() {
+  const { screen, toast } = useGameStore();
+
+  return (
+    <>
+      {screen === 'title' && <TitleScreen />}
+      {screen === 'town' && <TownHub />}
+      {screen === 'battle' && (
+        <Suspense
+          fallback={
+            <div className="app-full-h flex items-center justify-center bg-[#131822] text-base font-bold text-[#f4d58d]">
+              正在铺开古风战场……
+            </div>
+          }
+        >
+          <BattleView />
+        </Suspense>
+      )}
+
+      {/* 剧情对话剧场（拜师双盗贼 / 揭穿黑心摊主 / 九天玄女终章伏笔） */}
+      <StoryModal />
+
+      {/* 轻量高清顶部 Toast 反馈 */}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-3 top-3 z-[60] flex justify-center safe-top">
+          <div
+            className={`max-w-lg rounded-xl border px-4 py-2.5 text-sm font-bold shadow-xl ${
+              toast.tone === 'success'
+                ? 'border-emerald-400 bg-emerald-900/95 text-emerald-50'
+                : toast.tone === 'warn'
+                  ? 'border-rose-400 bg-rose-900/95 text-rose-50'
+                  : 'border-[#c68b2c] bg-[#1d2433]/95 text-[#fdf6e3]'
+            }`}
+          >
+            {toast.text}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

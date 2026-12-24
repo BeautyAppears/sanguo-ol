@@ -1,0 +1,996 @@
+import { getItemDef, ITEMS } from '../data/items.js';
+import { getEffectiveSkillDef, getSkillMasteryMeta } from '../data/mastery.js';
+import { getQualityMeta } from '../data/quality.js';
+import { getSkillDef } from '../data/skills.js';
+import { getStageDef } from '../data/stages.js';
+import { getUnitTemplate } from '../data/units.js';
+import { deepClone } from '../utils/clone.js';
+import type {
+  BaseStats,
+  BattleCommand,
+  BattleEvent,
+  BattleReward,
+  BattleState,
+  BattleUnit,
+  EquipSlot,
+  RosterUnit,
+  SkillDef,
+  SkillMasteryTier,
+  StatusType,
+} from '../types/index.js';
+
+export type RngFn = () => number;
+
+const defaultRng: RngFn = () => Math.random();
+
+const ALL_EQUIP_SLOTS: EquipSlot[] = ['weapon', 'helmet', 'armor', 'bracer', 'boots'];
+
+/** 计算随从（含等级成长、品质倍率与 5 槽位装备）的有效面板属性，供驿馆与战场统一复用 */
+export function computeRosterUnitStats(unit: RosterUnit): BaseStats {
+  const levelOffset = Math.max(0, unit.level - 1);
+  const qMul = getQualityMeta(unit.quality).statMultiplier;
+  const stats: BaseStats = {
+    maxHp: Math.round((unit.baseStats.maxHp + unit.growthPerLevel.maxHp * levelOffset) * qMul),
+    maxMp: Math.round((unit.baseStats.maxMp + unit.growthPerLevel.maxMp * levelOffset) * qMul),
+    atk: Math.round((unit.baseStats.atk + unit.growthPerLevel.atk * levelOffset) * qMul),
+    def: Math.round((unit.baseStats.def + unit.growthPerLevel.def * levelOffset) * qMul),
+    spd: Math.round((unit.baseStats.spd + unit.growthPerLevel.spd * levelOffset) * (1 + (qMul - 1) * 0.45)),
+  };
+
+  const eqMap: Partial<Record<EquipSlot, string>> = {
+    ...(unit.equipment ?? {}),
+  };
+  if (!eqMap.weapon && unit.weaponId) eqMap.weapon = unit.weaponId;
+  if (!eqMap.armor && unit.armorId) eqMap.armor = unit.armorId;
+
+  for (const slot of ALL_EQUIP_SLOTS) {
+    const eqId = eqMap[slot];
+    if (!eqId) continue;
+    const bonus = ITEMS[eqId]?.statBonus;
+    if (!bonus) continue;
+    stats.maxHp += bonus.maxHp ?? 0;
+    stats.maxMp += bonus.maxMp ?? 0;
+    stats.atk += bonus.atk ?? 0;
+    stats.def += bonus.def ?? 0;
+    stats.spd += bonus.spd ?? 0;
+  }
+  return stats;
+}
+
+function computeTemplateStats(templateId: string, level: number): BaseStats {
+  const tpl = getUnitTemplate(templateId);
+  const levelOffset = Math.max(0, level - 1);
+  return {
+    maxHp: tpl.baseStats.maxHp + tpl.growthPerLevel.maxHp * levelOffset,
+    maxMp: tpl.baseStats.maxMp + tpl.growthPerLevel.maxMp * levelOffset,
+    atk: tpl.baseStats.atk + tpl.growthPerLevel.atk * levelOffset,
+    def: tpl.baseStats.def + tpl.growthPerLevel.def * levelOffset,
+    spd: tpl.baseStats.spd + tpl.growthPerLevel.spd * levelOffset,
+  };
+}
+
+function cloneBattleState(state: BattleState): BattleState {
+  return deepClone(state);
+}
+
+function hasStatus(unit: BattleUnit, type: StatusType): boolean {
+  return unit.statuses.some((s) => s.type === type && s.remainingTurns > 0);
+}
+
+function getEffectiveAtk(unit: BattleUnit): number {
+  return hasStatus(unit, 'attackUp') ? Math.round(unit.atk * 1.25) : unit.atk;
+}
+
+function addLog(state: BattleState, events: BattleEvent[], text: string): void {
+  state.logs.push(text);
+  if (state.logs.length > 80) {
+    state.logs = state.logs.slice(-80);
+  }
+  events.push({ type: 'log', text });
+}
+
+function applyOrRefreshStatus(
+  target: BattleUnit,
+  type: StatusType,
+  duration: number,
+  value?: number,
+  sourceId?: string,
+): void {
+  const existing = target.statuses.find((s) => s.type === type);
+  if (existing) {
+    existing.remainingTurns = Math.max(existing.remainingTurns, duration);
+    if (value !== undefined) {
+      existing.value = Math.max(existing.value ?? 0, value);
+    }
+  } else {
+    target.statuses.push({ type, remainingTurns: duration, value, sourceId });
+  }
+}
+
+function absorbWithShield(target: BattleUnit, incoming: number): number {
+  const shield = target.statuses.find((s) => s.type === 'shield' && (s.value ?? 0) > 0);
+  if (!shield || !shield.value) return incoming;
+  const absorbed = Math.min(shield.value, incoming);
+  shield.value -= absorbed;
+  if (shield.value <= 0) {
+    target.statuses = target.statuses.filter((s) => s !== shield);
+  }
+  return incoming - absorbed;
+}
+
+function buildTurnOrder(units: BattleUnit[]): string[] {
+  return units
+    .filter((u) => u.alive)
+    .sort((a, b) => {
+      if (b.spd !== a.spd) return b.spd - a.spd;
+      // 同速度我方优先，提升策略回合制操作手感
+      if (a.side !== b.side) return a.side === 'ally' ? -1 : 1;
+      return a.slotIndex - b.slotIndex;
+    })
+    .map((u) => u.uid);
+}
+
+/** 计算对指定敌方目标的实时招降成功率（0.08 ~ 0.95） */
+export function calculateCaptureChance(target: BattleUnit, talismanItemId?: string): number {
+  if (!target.alive || target.side !== 'enemy' || !target.capturable || target.isBoss) {
+    return 0;
+  }
+  const missingHpRatio = Math.max(0, Math.min(1, 1 - target.hp / target.maxHp));
+  const controlBonus =
+    hasStatus(target, 'stun') ||
+    hasStatus(target, 'silence') ||
+    hasStatus(target, 'imprison') ||
+    hasStatus(target, 'burn')
+      ? 0.16
+      : 0;
+  const talismanBonus = talismanItemId ? (ITEMS[talismanItemId]?.captureBonus ?? 0) : 0;
+  const raw = target.captureBaseRate + missingHpRatio * 0.42 + controlBonus + talismanBonus;
+  return Math.max(0.08, Math.min(0.95, Math.round(raw * 100) / 100));
+}
+
+function checkBattleOutcome(state: BattleState, events: BattleEvent[], rng: RngFn): boolean {
+  const alliesAlive = state.units.some((u) => u.side === 'ally' && u.alive);
+  const enemiesAlive = state.units.some((u) => u.side === 'enemy' && u.alive);
+
+  if (!enemiesAlive) {
+    state.phase = 'victory';
+    state.activeUnitId = null;
+    const stage = getStageDef(state.stageId);
+    const items: Array<{ itemId: string; quantity: number }> = [];
+    for (const drop of stage.dropItems ?? []) {
+      if (rng() <= drop.chance) {
+        items.push({ itemId: drop.itemId, quantity: drop.quantity });
+      }
+    }
+    const reward: BattleReward = {
+      gold: stage.rewardGold,
+      exp: stage.rewardExp,
+      items,
+      capturedUnits: state.capturedTemplates.map((c) => ({ ...c })),
+    };
+    state.reward = reward;
+    addLog(state, events, `大获全胜！获得 ${reward.gold} 铜钱、${reward.exp} 经验。`);
+    events.push({ type: 'battle_end', outcome: 'victory', reward });
+    return true;
+  }
+
+  if (!alliesAlive) {
+    state.phase = 'defeat';
+    state.activeUnitId = null;
+    addLog(state, events, '全军惜败……回驿馆休整并调整控场与回血阵容再战吧！');
+    events.push({ type: 'battle_end', outcome: 'defeat' });
+    return true;
+  }
+
+  return false;
+}
+
+/** 推进至下一个可执行操作的存活单位（处理回合切换、灼烧结算与眩晕/画地成牢跳过） */
+function advanceToNextActor(state: BattleState, events: BattleEvent[], rng: RngFn): void {
+  let guard = 0;
+  while (guard < 40) {
+    guard += 1;
+    if (checkBattleOutcome(state, events, rng)) {
+      return;
+    }
+
+    if (state.turnCursor >= state.turnOrder.length) {
+      state.round += 1;
+      state.turnOrder = buildTurnOrder(state.units);
+      state.turnCursor = 0;
+      // 新回合开始：BOSS 控制韧性自然衰减，确保下一次大招蓄力时能再次被精准打断
+      for (const u of state.units) {
+        if (u.alive && u.controlResilience > 0) {
+          u.controlResilience -= 1;
+        }
+      }
+      events.push({ type: 'round_start', round: state.round });
+      addLog(state, events, `—— 第 ${state.round} 回合 ——`);
+    }
+
+    const nextUid = state.turnOrder[state.turnCursor];
+    state.turnCursor += 1;
+    const actor = state.units.find((u) => u.uid === nextUid);
+    if (!actor || !actor.alive) {
+      continue;
+    }
+
+    // 冷却时间递减
+    for (const skillId of Object.keys(actor.cooldowns)) {
+      if (actor.cooldowns[skillId] > 0) {
+        actor.cooldowns[skillId] -= 1;
+      }
+    }
+
+    // 结算回合开始时的灼烧持续伤害
+    const burn = actor.statuses.find((s) => s.type === 'burn' && s.remainingTurns > 0);
+    if (burn) {
+      const burnDmg = Math.max(8, Math.round(burn.value ?? actor.maxHp * 0.08));
+      actor.hp = Math.max(0, actor.hp - burnDmg);
+      const killed = actor.hp <= 0;
+      if (killed) {
+        actor.alive = false;
+      }
+      events.push({ type: 'status_tick', targetId: actor.uid, status: 'burn', amount: burnDmg, killed });
+      addLog(state, events, `${actor.name} 受到【灼烧】持续伤害 ${burnDmg} 点${killed ? '，倒地阵亡！' : '。'}`);
+      if (killed) {
+        if (checkBattleOutcome(state, events, rng)) return;
+        continue;
+      }
+    }
+
+    // 检查硬控：眩晕或画地成牢会直接跳过本回合行动
+    const isImprisoned = hasStatus(actor, 'imprison');
+    const isStunned = hasStatus(actor, 'stun');
+    if (isImprisoned || isStunned) {
+      const reason = isImprisoned ? 'imprison' : 'stun';
+      const msg = isImprisoned
+        ? `${actor.name} 身陷【画地成牢】，无法动弹！`
+        : `${actor.name} 陷入【眩晕】，跳过本回合！`;
+      tickStatusesOnTurnEnd(actor);
+      events.push({ type: 'turn_skipped', actorId: actor.uid, reason, message: msg });
+      addLog(state, events, msg);
+      continue;
+    }
+
+    state.activeUnitId = actor.uid;
+    state.phase = actor.side === 'ally' ? 'player_input' : 'enemy_turn';
+    events.push({ type: 'turn_start', actorId: actor.uid, actorName: actor.name, side: actor.side });
+    return;
+  }
+}
+
+function tickStatusesOnTurnEnd(unit: BattleUnit): void {
+  for (const status of unit.statuses) {
+    status.remainingTurns -= 1;
+  }
+  unit.statuses = unit.statuses.filter((s) => s.remainingTurns > 0);
+}
+
+/** 创建一场全新回合制战斗 */
+export function createBattle(
+  partyUnits: RosterUnit[],
+  stageId: string,
+  inventory: Record<string, number>,
+  rng: RngFn = defaultRng,
+): { state: BattleState; events: BattleEvent[] } {
+  const stage = getStageDef(stageId);
+
+  const allies: BattleUnit[] = partyUnits.slice(0, 4).map((ru, index) => {
+    const stats = computeRosterUnitStats(ru);
+    const hp = Math.max(1, Math.min(stats.maxHp, ru.hp > 0 ? ru.hp : stats.maxHp));
+    const mp = Math.max(0, Math.min(stats.maxMp, ru.mp));
+    return {
+      uid: ru.uid,
+      templateId: ru.templateId,
+      name: ru.name,
+      title: ru.title,
+      faction: ru.faction,
+      quality: ru.quality ?? 'common',
+      side: 'ally',
+      slotIndex: index,
+      isHero: ru.isHero,
+      isBoss: false,
+      isElite: false,
+      capturable: false,
+      captureBaseRate: 0,
+      level: ru.level,
+      hp,
+      maxHp: stats.maxHp,
+      mp,
+      maxMp: stats.maxMp,
+      atk: stats.atk,
+      def: stats.def,
+      spd: stats.spd,
+      alive: true,
+      skillIds: [...ru.skillIds],
+      skillMastery: Object.fromEntries(
+        ru.skillIds.map((sid) => [sid, (ru.skillMastery?.[sid]?.tier ?? 1) as SkillMasteryTier]),
+      ),
+      cooldowns: {},
+      statuses: [],
+      controlResilience: 0,
+      bossTurnCount: 0,
+      appearance: { ...ru.appearance },
+    };
+  });
+
+  const enemies: BattleUnit[] = stage.enemies.map((spawn, index) => {
+    const tpl = getUnitTemplate(spawn.templateId);
+    const stats = computeTemplateStats(spawn.templateId, spawn.level);
+    return {
+      uid: `enemy_${index}_${spawn.templateId}`,
+      templateId: tpl.id,
+      name: tpl.name,
+      title: tpl.title,
+      faction: tpl.faction,
+      quality: tpl.defaultQuality ?? 'common',
+      side: 'enemy',
+      slotIndex: index,
+      isHero: false,
+      isBoss: Boolean(tpl.isBoss),
+      isElite: Boolean(tpl.isElite),
+      capturable: tpl.capturable,
+      captureBaseRate: tpl.captureBaseRate ?? 0.45,
+      level: spawn.level,
+      hp: stats.maxHp,
+      maxHp: stats.maxHp,
+      mp: stats.maxMp,
+      maxMp: stats.maxMp,
+      atk: stats.atk,
+      def: stats.def,
+      spd: stats.spd,
+      alive: true,
+      skillIds: [...tpl.skillIds],
+      cooldowns: {},
+      statuses: [],
+      controlResilience: 0,
+      bossTurnCount: 0,
+      bossChargeSkills: tpl.bossChargeSkills ? deepClone(tpl.bossChargeSkills) : undefined,
+      appearance: { ...tpl.appearance },
+    };
+  });
+
+  const units = [...allies, ...enemies];
+  const state: BattleState = {
+    battleId: `battle_${Date.now()}_${stageId}`,
+    stageId: stage.id,
+    stageName: stage.name,
+    round: 1,
+    phase: 'player_input',
+    turnOrder: buildTurnOrder(units),
+    turnCursor: 0,
+    activeUnitId: null,
+    units,
+    inventory: { ...inventory },
+    logs: [],
+    capturedTemplates: [],
+    skillUsageCounts: {},
+  };
+
+  const events: BattleEvent[] = [{ type: 'round_start', round: 1 }];
+  addLog(state, events, `【${stage.name}】开战！敌阵已列，请运筹帷幄！`);
+  advanceToNextActor(state, events, rng);
+  return { state, events };
+}
+
+function resolveSkillTargets(
+  state: BattleState,
+  actor: BattleUnit,
+  skill: SkillDef,
+  explicitTargetId?: string,
+): BattleUnit[] {
+  const enemies = state.units.filter((u) => u.side !== actor.side && u.alive);
+  const allies = state.units.filter((u) => u.side === actor.side && u.alive);
+
+  switch (skill.targetType) {
+    case 'self':
+      return [actor];
+    case 'all_enemies':
+      return enemies;
+    case 'all_allies':
+      return allies;
+    case 'single_enemy': {
+      const picked = enemies.find((u) => u.uid === explicitTargetId);
+      return picked ? [picked] : enemies.slice(0, 1);
+    }
+    case 'single_ally': {
+      const picked = allies.find((u) => u.uid === explicitTargetId);
+      if (picked) return [picked];
+      // 未指定时优先治疗血量比例最低的友军
+      const lowest = [...allies].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      return lowest ? [lowest] : [actor];
+    }
+  }
+}
+
+function performSkill(
+  state: BattleState,
+  actor: BattleUnit,
+  skill: SkillDef,
+  targetId: string | undefined,
+  events: BattleEvent[],
+  rng: RngFn,
+): void {
+  const targets = resolveSkillTargets(state, actor, skill, targetId);
+  if (targets.length === 0) return;
+
+  if (actor.mp < skill.mpCost) {
+    // AI 或兜底时降级为普攻
+    performSkill(state, actor, getSkillDef('basic_attack'), targetId, events, rng);
+    return;
+  }
+
+  actor.mp -= skill.mpCost;
+  if (skill.bonusMpRestore && skill.bonusMpRestore > 0) {
+    actor.mp = Math.min(actor.maxMp, actor.mp + skill.bonusMpRestore);
+  }
+  if (skill.cooldown > 0) {
+    actor.cooldowns[skill.id] = skill.cooldown + 1;
+  }
+
+  // 记录我方主动技能实战释放次数，战后自动积累技能熟练度
+  if (actor.side === 'ally' && skill.kind !== 'basic') {
+    state.skillUsageCounts = state.skillUsageCounts ?? {};
+    const perUnit = state.skillUsageCounts[actor.uid] ?? {};
+    perUnit[skill.id] = (perUnit[skill.id] ?? 0) + 1;
+    state.skillUsageCounts[actor.uid] = perUnit;
+  }
+
+  const tier = actor.skillMastery?.[skill.id] ?? 1;
+  const displaySkillName =
+    actor.side === 'ally' && skill.kind !== 'basic' && tier >= 2
+      ? `${skill.name}·${getSkillMasteryMeta(tier).name}`
+      : skill.name;
+
+  events.push({
+    type: 'skill_cast',
+    actorId: actor.uid,
+    skillId: skill.id,
+    skillName: displaySkillName,
+    vfx: skill.vfx,
+    targetIds: targets.map((t) => t.uid),
+  });
+  addLog(state, events, `${actor.name} 施展【${displaySkillName}】！`);
+
+  // 舍命一击自损生命结算（至少留 1 点血，避免直接暴毙但需要队友及时抬血）
+  if (skill.selfMaxHpCostPercent && skill.selfMaxHpCostPercent > 0) {
+    const rawSelfCost = Math.max(1, Math.round(actor.maxHp * skill.selfMaxHpCostPercent));
+    const actualSelfCost = Math.min(Math.max(0, actor.hp - 1), rawSelfCost);
+    if (actualSelfCost > 0) {
+      actor.hp -= actualSelfCost;
+      events.push({
+        type: 'self_damage',
+        actorId: actor.uid,
+        amount: actualSelfCost,
+        reason: skill.name,
+      });
+      addLog(state, events, `${actor.name} 以命换命，自身消耗 ${actualSelfCost} 点生命！`);
+    }
+  }
+
+  const effectiveAtk = getEffectiveAtk(actor);
+
+  // 治疗 / 护盾增益类技能
+  if (skill.kind === 'heal') {
+    for (const target of targets) {
+      if (skill.power > 0) {
+        const healAmt = Math.max(15, Math.round(effectiveAtk * skill.power * (0.95 + rng() * 0.1)));
+        const before = target.hp;
+        target.hp = Math.min(target.maxHp, target.hp + healAmt);
+        const actualHeal = target.hp - before;
+        events.push({ type: 'heal', actorId: actor.uid, targetId: target.uid, amount: actualHeal > 0 ? actualHeal : healAmt });
+        addLog(state, events, `${target.name} 恢复了 ${actualHeal > 0 ? actualHeal : healAmt} 点生命。`);
+      }
+      for (const eff of skill.effects ?? []) {
+        if (rng() <= eff.chance) {
+          const val = eff.status === 'shield' ? Math.round(effectiveAtk * (eff.valueScale ?? 1.0)) : undefined;
+          applyOrRefreshStatus(target, eff.status, eff.duration, val, actor.uid);
+          events.push({ type: 'status_applied', targetId: target.uid, status: eff.status, duration: eff.duration });
+        }
+      }
+    }
+    return;
+  }
+
+  // 进攻 / 控制 / 舍命百分比类技能
+  const hits = skill.hits ?? 1;
+  for (const target of targets) {
+    if (!target.alive) continue;
+
+    for (let h = 0; h < hits; h += 1) {
+      if (!target.alive) break;
+      const defenseFactor = hasStatus(target, 'defenseDown') ? 1.3 : 1.0;
+      const isCrit = rng() < 0.12;
+      const critFactor = isCrit ? 1.3 : 1.0;
+
+      let rawDmg: number;
+      let isPercent = false;
+      if (skill.kind === 'sacrifice' && skill.targetMaxHpPercent) {
+        isPercent = true;
+        const hpRatio = target.isBoss
+          ? (skill.bossMaxHpPercent ?? skill.targetMaxHpPercent * 0.5)
+          : skill.targetMaxHpPercent;
+        const percentPart = Math.round(target.maxHp * hpRatio);
+        const atkPart = Math.round(effectiveAtk * skill.power);
+        rawDmg = Math.round((percentPart + atkPart) * defenseFactor);
+      } else {
+        const base = Math.max(8, effectiveAtk * skill.power - target.def * 0.48);
+        rawDmg = Math.max(6, Math.round(base * (0.94 + rng() * 0.12) * defenseFactor * critFactor));
+      }
+
+      const finalDmg = absorbWithShield(target, rawDmg);
+      target.hp = Math.max(0, target.hp - finalDmg);
+      const killed = target.hp <= 0;
+      if (killed) {
+        target.alive = false;
+        target.charging = undefined;
+      }
+
+      events.push({
+        type: 'damage',
+        actorId: actor.uid,
+        targetId: target.uid,
+        amount: finalDmg,
+        isPercent,
+        isCrit: !isPercent && isCrit,
+        killed,
+      });
+      addLog(
+        state,
+        events,
+        `${target.name} 受到 ${finalDmg} 点${isPercent ? '百分比重创' : isCrit ? '暴击伤害' : '伤害'}${killed ? '，倒地阵亡！' : '。'}`,
+      );
+    }
+
+    if (!target.alive) continue;
+
+    // 结算技能附加状态与【打断 BOSS 蓄力大招】核心机制
+    for (const eff of skill.effects ?? []) {
+      const isHardControl = eff.status === 'stun' || eff.status === 'silence' || eff.status === 'imprison';
+
+      // 若 BOSS 正在蓄力且该控制可打断，无控制韧性时必定精准破招！
+      const canInterruptCharge =
+        Boolean(target.charging) && target.charging!.interruptibleBy.includes(eff.status);
+
+      let hitChance = eff.chance;
+      if (canInterruptCharge && target.controlResilience === 0) {
+        hitChance = 1.0;
+      } else if (target.isBoss && isHardControl && target.controlResilience > 0) {
+        // BOSS 刚被打断过处于短暂控制韧性期，防止无脑永控
+        hitChance = canInterruptCharge ? 0.55 : 0.25;
+      }
+
+      if (rng() <= hitChance) {
+        const statusVal =
+          eff.status === 'burn'
+            ? Math.max(12, Math.round(effectiveAtk * (eff.valueScale ?? 0.45)))
+            : undefined;
+        applyOrRefreshStatus(target, eff.status, eff.duration, statusVal, actor.uid);
+        events.push({
+          type: 'status_applied',
+          targetId: target.uid,
+          status: eff.status,
+          duration: eff.duration,
+        });
+
+        if (canInterruptCharge && target.charging) {
+          const brokenName = target.charging.name;
+          target.charging = undefined;
+          // 打断大招给予 1 回合破防窗口，同时 BOSS 获得 1 回合短暂控制韧性
+          applyOrRefreshStatus(target, 'defenseDown', 2, undefined, actor.uid);
+          target.controlResilience = 1;
+          events.push({
+            type: 'boss_interrupted',
+            actorId: target.uid,
+            byActorId: actor.uid,
+            status: eff.status,
+            skillName: brokenName,
+          });
+          addLog(
+            state,
+            events,
+            `★ 破招打断！${actor.name} 成功打断了 ${target.name} 的蓄力大招【${brokenName}】，令其陷入【破防】！`,
+          );
+        }
+      } else {
+        events.push({
+          type: 'status_applied',
+          targetId: target.uid,
+          status: eff.status,
+          duration: 0,
+          resisted: true,
+        });
+        addLog(state, events, `${target.name} 抵抗了状态效果！`);
+      }
+    }
+  }
+}
+
+/** 玩家执行一条战斗指令（技能 / 道具 / 招降 / 防御） */
+export function executeBattleCommand(
+  prevState: BattleState,
+  command: BattleCommand,
+  rng: RngFn = defaultRng,
+): { state: BattleState; events: BattleEvent[] } {
+  const state = cloneBattleState(prevState);
+  const events: BattleEvent[] = [];
+
+  if (state.phase !== 'player_input' || state.activeUnitId !== command.actorId) {
+    return { state, events };
+  }
+
+  const actor = state.units.find((u) => u.uid === command.actorId);
+  if (!actor || !actor.alive) {
+    return { state, events };
+  }
+
+  if (command.type === 'skill') {
+    const tier = actor.skillMastery?.[command.skillId] ?? 1;
+    const skill = getEffectiveSkillDef(command.skillId, tier);
+    if (!actor.skillIds.includes(skill.id)) {
+      throw new Error(`${actor.name} 未习得技能 ${skill.name}`);
+    }
+    if (hasStatus(actor, 'silence') && skill.kind !== 'basic') {
+      throw new Error(`${actor.name} 处于【沉默】状态，仅可使用普通攻击！`);
+    }
+    if ((actor.cooldowns[skill.id] ?? 0) > 0) {
+      throw new Error(`技能【${skill.name}】冷却中`);
+    }
+    if (actor.mp < skill.mpCost) {
+      throw new Error(`真气不足，无法施放【${skill.name}】`);
+    }
+    performSkill(state, actor, skill, command.targetId, events, rng);
+  } else if (command.type === 'item') {
+    const count = state.inventory[command.itemId] ?? 0;
+    if (count <= 0) {
+      throw new Error('背包中该道具数量不足');
+    }
+    const item = getItemDef(command.itemId);
+    const target = state.units.find((u) => u.uid === command.targetId && u.side === 'ally');
+    if (!target) {
+      throw new Error('请选择有效的友方目标');
+    }
+    if (item.revive && target.alive) {
+      throw new Error('目标尚未阵亡，无需使用还魂散');
+    }
+    if (!item.revive && !target.alive) {
+      throw new Error('目标已阵亡，请使用还魂散复活');
+    }
+    state.inventory[command.itemId] = count - 1;
+    let revived = false;
+    if (item.revive && !target.alive) {
+      target.alive = true;
+      target.hp = Math.min(target.maxHp, item.healHp ?? 100);
+      revived = true;
+    } else {
+      if (item.healHp) {
+        target.hp = Math.min(target.maxHp, target.hp + item.healHp);
+      }
+      if (item.healMp) {
+        target.mp = Math.min(target.maxMp, target.mp + item.healMp);
+      }
+    }
+    events.push({
+      type: 'item_used',
+      actorId: actor.uid,
+      targetId: target.uid,
+      itemId: item.id,
+      itemName: item.name,
+      healHp: item.healHp,
+      healMp: item.healMp,
+      revived,
+    });
+    addLog(
+      state,
+      events,
+      `${actor.name} 对 ${target.name} 使用了【${item.name}】${revived ? '，成功救活队友！' : '。'}`,
+    );
+  } else if (command.type === 'capture') {
+    const target = state.units.find((u) => u.uid === command.targetId && u.side === 'enemy' && u.alive);
+    if (!target || !target.capturable || target.isBoss) {
+      throw new Error('该目标不可招降');
+    }
+    let usedTalisman: string | undefined;
+    if (command.itemId) {
+      const count = state.inventory[command.itemId] ?? 0;
+      if (count <= 0) {
+        throw new Error('所选招降符不足');
+      }
+      state.inventory[command.itemId] = count - 1;
+      usedTalisman = command.itemId;
+    }
+
+    const chance = calculateCaptureChance(target, usedTalisman);
+    const success = rng() <= chance;
+    events.push({
+      type: 'skill_cast',
+      actorId: actor.uid,
+      skillId: 'capture',
+      skillName: usedTalisman ? getItemDef(usedTalisman).name : '战阵招降',
+      vfx: 'capture_seal',
+      targetIds: [target.uid],
+    });
+    events.push({
+      type: 'capture_attempt',
+      actorId: actor.uid,
+      targetId: target.uid,
+      chance,
+      success,
+      targetName: target.name,
+    });
+
+    if (success) {
+      target.alive = false;
+      target.captured = true;
+      state.capturedTemplates.push({
+        templateId: target.templateId,
+        level: target.level,
+        name: target.name,
+      });
+      addLog(
+        state,
+        events,
+        `★ 招降成功！${target.name} 甘愿归降麾下（成功率 ${Math.round(chance * 100)}%）！`,
+      );
+    } else {
+      addLog(
+        state,
+        events,
+        `招降未果（当前成功率 ${Math.round(chance * 100)}%），先削低血量或施加控制后再试！`,
+      );
+    }
+  } else if (command.type === 'defend') {
+    const shieldVal = Math.max(20, Math.round(actor.maxHp * 0.16));
+    applyOrRefreshStatus(actor, 'shield', 1, shieldVal, actor.uid);
+    actor.mp = Math.min(actor.maxMp, actor.mp + 12);
+    events.push({ type: 'defend', actorId: actor.uid });
+    addLog(state, events, `${actor.name} 严阵防御，凝聚 ${shieldVal} 点护盾并回复 12 点真气。`);
+  }
+
+  tickStatusesOnTurnEnd(actor);
+  advanceToNextActor(state, events, rng);
+  return { state, events };
+}
+
+/** 推进当前敌方单位的一次 AI 行动 */
+export function advanceEnemyTurn(
+  prevState: BattleState,
+  rng: RngFn = defaultRng,
+): { state: BattleState; events: BattleEvent[] } {
+  const state = cloneBattleState(prevState);
+  const events: BattleEvent[] = [];
+
+  if (state.phase !== 'enemy_turn' || !state.activeUnitId) {
+    return { state, events };
+  }
+
+  const actor = state.units.find((u) => u.uid === state.activeUnitId);
+  if (!actor || !actor.alive) {
+    advanceToNextActor(state, events, rng);
+    return { state, events };
+  }
+
+  const silenced = hasStatus(actor, 'silence');
+
+  // BOSS 专属蓄力与释放大招逻辑
+  if (actor.isBoss && actor.bossChargeSkills && actor.bossChargeSkills.length > 0) {
+    actor.bossTurnCount += 1;
+
+    if (actor.charging) {
+      actor.charging.remainingTurns -= 1;
+      if (actor.charging.remainingTurns <= 0) {
+        const ultimateSkill = getSkillDef(actor.charging.skillId);
+        // 若恰好在最后关头被沉默且属于法术大招，则无法施法降级普攻
+        if (silenced && actor.charging.chargeKind === 'magic') {
+          addLog(state, events, `${actor.name} 受【沉默】所限，无法念出妖咒，只能普攻！`);
+          actor.charging = undefined;
+          performSkill(state, actor, getSkillDef('basic_attack'), undefined, events, rng);
+        } else {
+          actor.charging = undefined;
+          performSkill(state, actor, ultimateSkill, undefined, events, rng);
+        }
+        tickStatusesOnTurnEnd(actor);
+        advanceToNextActor(state, events, rng);
+        return { state, events };
+      }
+    } else if (actor.bossTurnCount % actor.bossChargeSkills[0].intervalTurns === 0) {
+      const pickIndex =
+        Math.floor(actor.bossTurnCount / actor.bossChargeSkills[0].intervalTurns - 1) %
+        actor.bossChargeSkills.length;
+      const chosen = actor.bossChargeSkills[pickIndex];
+      actor.charging = {
+        skillId: chosen.skillId,
+        name: chosen.name,
+        chargeKind: chosen.chargeKind,
+        remainingTurns: chosen.chargeTurns,
+        interruptibleBy: [...chosen.interruptibleBy],
+        warningText: chosen.warningText,
+      };
+      events.push({
+        type: 'boss_charge_start',
+        actorId: actor.uid,
+        skillName: chosen.name,
+        warningText: chosen.warningText,
+        interruptibleBy: [...chosen.interruptibleBy],
+      });
+      addLog(state, events, `⚠ ${chosen.warningText}`);
+      tickStatusesOnTurnEnd(actor);
+      advanceToNextActor(state, events, rng);
+      return { state, events };
+    }
+  }
+
+  // 普通敌方与 BOSS 非蓄力回合的智能选技
+  const availableSkills = actor.skillIds
+    .map((id) => getSkillDef(id))
+    .filter((s) => {
+      if (silenced && s.kind !== 'basic') return false;
+      if ((actor.cooldowns[s.id] ?? 0) > 0) return false;
+      return actor.mp >= s.mpCost;
+    });
+
+  let chosenSkill = getSkillDef('basic_attack');
+  const allies = state.units.filter((u) => u.side === 'enemy' && u.alive);
+  const injuredAlly = allies.find((u) => u.hp / u.maxHp < 0.65);
+
+  const healSkill = availableSkills.find((s) => s.kind === 'heal');
+  const specialSkills = availableSkills.filter((s) => s.kind !== 'basic' && s.kind !== 'heal');
+
+  if (healSkill && injuredAlly && rng() < 0.75) {
+    chosenSkill = healSkill;
+  } else if (specialSkills.length > 0 && rng() < 0.58) {
+    chosenSkill = specialSkills[Math.floor(rng() * specialSkills.length)];
+  }
+
+  const playerAllies = state.units.filter((u) => u.side === 'ally' && u.alive);
+  let targetId: string | undefined;
+  if (chosenSkill.targetType === 'single_enemy' && playerAllies.length > 0) {
+    // 偏向攻击随机存活我方（带一点对低血量压迫感）
+    const pick = playerAllies[Math.floor(rng() * playerAllies.length)];
+    targetId = pick?.uid;
+  } else if (chosenSkill.targetType === 'single_ally' && injuredAlly) {
+    targetId = injuredAlly.uid;
+  }
+
+  performSkill(state, actor, chosenSkill, targetId, events, rng);
+  tickStatusesOnTurnEnd(actor);
+  advanceToNextActor(state, events, rng);
+  return { state, events };
+}
+
+/**
+ * 自动打怪智能 AI：解放双手、自动释放绝技，但绝不乱消耗玩家的招降符和稀有丹药。
+ * 优先级：1. 精准打断 BOSS 蓄力大招 -> 2. 队友血量偏低时抬血护航 -> 3. 安全血线舍命一击 -> 4. 群攻/连击/高效技能 -> 5. 普攻。
+ */
+export function chooseAutoBattleCommand(state: BattleState, actorId: string): BattleCommand | null {
+  if (state.phase !== 'player_input' || state.activeUnitId !== actorId) {
+    return null;
+  }
+  const actor = state.units.find((u) => u.uid === actorId && u.side === 'ally' && u.alive);
+  if (!actor) return null;
+
+  const aliveEnemies = state.units.filter((u) => u.side === 'enemy' && u.alive);
+  const aliveAllies = state.units.filter((u) => u.side === 'ally' && u.alive);
+  if (aliveEnemies.length === 0) return null;
+
+  const silenced = hasStatus(actor, 'silence');
+  const usableSkills = actor.skillIds
+    .map((id) => getEffectiveSkillDef(id, actor.skillMastery?.[id] ?? 1))
+    .filter((sk) => {
+      if (silenced && sk.kind !== 'basic') return false;
+      if ((actor.cooldowns[sk.id] ?? 0) > 0) return false;
+      return actor.mp >= sk.mpCost;
+    });
+
+  // 1. 破招优先：敌方有 BOSS 正在蓄力大招，且当前角色握有对应可打断控制技能
+  const chargingBoss = aliveEnemies.find((e) => e.charging);
+  if (chargingBoss?.charging) {
+    const breaker = usableSkills.find((sk) =>
+      (sk.effects ?? []).some((eff) => chargingBoss.charging!.interruptibleBy.includes(eff.status)),
+    );
+    if (breaker) {
+      return {
+        type: 'skill',
+        actorId: actor.uid,
+        skillId: breaker.id,
+        targetId: chargingBoss.uid,
+      };
+    }
+  }
+
+  // 2. 治疗护航：友军有伤员时优先回血或群体青囊济世
+  const injuredAllies = aliveAllies
+    .filter((a) => a.hp / a.maxHp < 0.6)
+    .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+  if (injuredAllies.length > 0) {
+    const groupHeal = usableSkills.find(
+      (sk) => sk.kind === 'heal' && sk.targetType === 'all_allies' && sk.power >= 1.0,
+    );
+    if (groupHeal && injuredAllies.length >= 2) {
+      return { type: 'skill', actorId: actor.uid, skillId: groupHeal.id };
+    }
+    const singleHeal = usableSkills.find(
+      (sk) => sk.kind === 'heal' && sk.targetType === 'single_ally',
+    );
+    if (singleHeal) {
+      return {
+        type: 'skill',
+        actorId: actor.uid,
+        skillId: singleHeal.id,
+        targetId: injuredAllies[0].uid,
+      };
+    }
+    if (groupHeal) {
+      return { type: 'skill', actorId: actor.uid, skillId: groupHeal.id };
+    }
+  }
+
+  // 辅助增益技能（如铁壁护心）：首回合或全队尚无鼓舞时顺手开盾鼓舞
+  const buffSkill = usableSkills.find(
+    (sk) =>
+      sk.kind === 'heal' &&
+      sk.targetType === 'all_allies' &&
+      (sk.effects ?? []).some((e) => e.status === 'shield' || e.status === 'attackUp'),
+  );
+  if (buffSkill && !hasStatus(actor, 'attackUp') && aliveEnemies.length >= 2) {
+    return { type: 'skill', actorId: actor.uid, skillId: buffSkill.id };
+  }
+
+  // 选择优先集火目标：BOSS 优先，其次血量偏低的敌方便于快速减员
+  const focusTarget =
+    aliveEnemies.find((e) => e.isBoss) ??
+    [...aliveEnemies].sort((a, b) => a.hp - b.hp)[0];
+
+  // 3. 安全血线下的【舍命一击】：血量 > 55% 且面对 BOSS 或厚血目标时果断释放
+  const sacrificeSkill = usableSkills.find((sk) => sk.kind === 'sacrifice');
+  if (
+    sacrificeSkill &&
+    actor.hp / actor.maxHp > 0.55 &&
+    (focusTarget.isBoss || focusTarget.hp >= 160)
+  ) {
+    return {
+      type: 'skill',
+      actorId: actor.uid,
+      skillId: sacrificeSkill.id,
+      targetId: focusTarget.uid,
+    };
+  }
+
+  // 4. 敌方 >= 2 人时优先全体 AOE（如【火烧燎原】）
+  if (aliveEnemies.length >= 2) {
+    const aoeSkill = usableSkills.find(
+      (sk) => sk.targetType === 'all_enemies' && sk.kind !== 'basic',
+    );
+    if (aoeSkill) {
+      return { type: 'skill', actorId: actor.uid, skillId: aoeSkill.id };
+    }
+  }
+
+  // 5. 选择最高有效倍率单体主动技（若敌方有未蓄力 BOSS 则尽量留一手硬控，打小怪直接放）
+  const hasBossAlive = aliveEnemies.some((e) => e.isBoss);
+  const offensiveSkills = usableSkills
+    .filter((sk) => {
+      if (sk.kind === 'basic' || sk.kind === 'heal' || sk.kind === 'sacrifice') return false;
+      if (hasBossAlive && sk.kind === 'control' && !chargingBoss) return false;
+      return true;
+    })
+    .sort((a, b) => b.power * (b.hits ?? 1) - a.power * (a.hits ?? 1));
+
+  if (offensiveSkills.length > 0) {
+    return {
+      type: 'skill',
+      actorId: actor.uid,
+      skillId: offensiveSkills[0].id,
+      targetId: offensiveSkills[0].targetType === 'single_enemy' ? focusTarget.uid : undefined,
+    };
+  }
+
+  // 6. 兜底普攻
+  return {
+    type: 'skill',
+    actorId: actor.uid,
+    skillId: 'basic_attack',
+    targetId: focusTarget.uid,
+  };
+}

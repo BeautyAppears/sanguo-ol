@@ -1,0 +1,19 @@
+{
+  "name": "sanguo-ol",
+  "version": "0.1.0",
+  "private": true,
+  "description": "乱舞三国·重逢 — 致敬青春的经典策略回合制三国 RPG",
+  "scripts": {
+    "dev": "pnpm --filter @sanguo/web dev",
+    "build": "pnpm --filter @sanguo/core build && pnpm --filter @sanguo/web build",
+    "test": "pnpm --filter @sanguo/core test",
+    "typecheck": "pnpm --filter @sanguo/core typecheck && pnpm --filter @sanguo/web typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
+  }
+}

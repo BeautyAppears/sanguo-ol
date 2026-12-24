@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#141923" />
+    <title>乱舞三国·重逢</title>
+    <style>
+      html, body, #root { height: 100%; margin: 0; background: #141923; }
+      .boot-fallback {
+        min-height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #f4d58d;
+        font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        padding: 24px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body class="bg-[#141923] text-[#1f1b18] antialiased selection:bg-[#b83b2a] selection:text-white">
+    <div id="root">
+      <div class="boot-fallback">
+        <div style="font-size: 20px; font-weight: 700; letter-spacing: 2px;">乱舞三国 · 重逢</div>
+        <div id="boot-hint" style="margin-top: 10px; font-size: 13px; color: #cbd5e1;">正在进入乱世江湖…</div>
+      </div>
+    </div>
+    <script>
+      // 极端移动端脚本加载异常时展示清晰提示，避免无声黑屏
+      window.addEventListener('error', function (ev) {
+        var hint = document.getElementById('boot-hint');
+        if (hint && ev && ev.message) {
+          hint.style.color = '#fda4af';
+          hint.textContent = '载入受阻：' + ev.message + '（请刷新页面重试）';
+        }
+      });
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

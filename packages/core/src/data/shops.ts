@@ -1,0 +1,192 @@
+import { ITEMS } from './items.js';
+import type { RegionId, WanderingMerchantOffer, WanderingMerchantState } from '../types/index.js';
+
+export interface RegionShopStock {
+  /** 城池道具商 / 药铺杂货货单 */
+  generalItemIds: string[];
+  /** 城池武器/兵甲商货单（按城池进度逐级提升装备品质） */
+  armoryItemIds: string[];
+}
+
+/** 各城池常驻官方商铺货单（与玩家自由交易集市完全独立） */
+export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
+  heifeng: {
+    generalItemIds: [
+      'jin_chuang_yao',
+      'da_huan_dan',
+      'huan_hun_san',
+      'chu_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_bronze_blade',
+      'weapon_feather_fan',
+      'helmet_cloth_cap',
+      'armor_iron_vest',
+      'bracer_copper_guard',
+      'boots_swift_cloth',
+    ],
+  },
+  xiaopei: {
+    generalItemIds: [
+      'jin_chuang_yao',
+      'da_huan_dan',
+      'huan_hun_san',
+      'chu_ji_zhao_xiang_fu',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_silver_spear',
+      'helmet_crimson_helm',
+      'helmet_purple_crown',
+      'armor_jiangdong_robe',
+      'bracer_dragon_iron',
+      'bracer_pojun_gold',
+      'boots_wind_leather',
+      'boots_cloud_rider',
+    ],
+  },
+  hulao: {
+    generalItemIds: [
+      'da_huan_dan',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+      'xi_sui_dan',
+    ],
+    armoryItemIds: [
+      'weapon_silver_spear',
+      'weapon_fangtian_halberd',
+      'helmet_purple_crown',
+      'helmet_wolong_crown',
+      'armor_jiangdong_robe',
+      'armor_hulao_heavy',
+      'bracer_pojun_gold',
+      'bracer_warlord',
+      'boots_cloud_rider',
+      'boots_chitu_war',
+    ],
+  },
+  xuchang: {
+    generalItemIds: [
+      'da_huan_dan',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+      'xi_sui_dan',
+    ],
+    armoryItemIds: [
+      'weapon_fangtian_halberd',
+      'helmet_wolong_crown',
+      'armor_hulao_heavy',
+      'bracer_warlord',
+      'boots_chitu_war',
+    ],
+  },
+};
+
+interface MerchantBlueprint {
+  id: string;
+  name: string;
+  title: string;
+  greeting: string;
+  /** 按城池阶段精选的打折秘宝池 */
+  offerPool: Array<{
+    itemId: string;
+    discount: number;
+    stock: number;
+    minRegionOrder?: number;
+  }>;
+}
+
+const REGION_ORDER: Record<RegionId, number> = {
+  heifeng: 1,
+  xiaopei: 2,
+  hulao: 3,
+  xuchang: 4,
+};
+
+const WANDERING_BLUEPRINTS: MerchantBlueprint[] = [
+  {
+    id: 'danxia_taoist',
+    name: '丹霞道人',
+    title: '云游灵丹奇商',
+    greeting: '有缘相逢！老道炉中刚出几枚特惠洗髓丹与武学残页，过这村可没这店！',
+    offerPool: [
+      { itemId: 'xi_sui_dan', discount: 0.7, stock: 3 },
+      { itemId: 'wu_xue_can_ye', discount: 0.72, stock: 4 },
+      { itemId: 'zhong_ji_zhao_xiang_fu', discount: 0.75, stock: 2 },
+      { itemId: 'da_huan_dan', discount: 0.7, stock: 4 },
+    ],
+  },
+  {
+    id: 'master_smith',
+    name: '欧冶传人·隐世铸剑师',
+    title: '游历神兵奇商',
+    greeting: '行走九州寻觅识货侠士！这几件随身锻造的精良兵甲今日七折割爱！',
+    offerPool: [
+      { itemId: 'weapon_silver_spear', discount: 0.75, stock: 1 },
+      { itemId: 'boots_cloud_rider', discount: 0.75, stock: 1 },
+      { itemId: 'bracer_pojun_gold', discount: 0.75, stock: 1 },
+      { itemId: 'weapon_fangtian_halberd', discount: 0.78, stock: 1, minRegionOrder: 2 },
+      { itemId: 'armor_hulao_heavy', discount: 0.78, stock: 1, minRegionOrder: 2 },
+      { itemId: 'weapon_qinggang_sword', discount: 0.82, stock: 1, minRegionOrder: 3 },
+    ],
+  },
+  {
+    id: 'western_merchant',
+    name: '西域胡商·波斯货郎',
+    title: '秘卷珍宝行商',
+    greeting: '远道而来！中原罕见的绝学孤本与灵丹统统特惠清仓，少侠快来扫货！',
+    offerPool: [
+      { itemId: 'book_she_ming', discount: 0.75, stock: 1 },
+      { itemId: 'book_huo_shao', discount: 0.75, stock: 1 },
+      { itemId: 'book_hua_di', discount: 0.78, stock: 1 },
+      { itemId: 'xi_sui_dan', discount: 0.74, stock: 2 },
+      { itemId: 'wu_xue_can_ye', discount: 0.75, stock: 3 },
+    ],
+  },
+];
+
+/** 根据已解锁城池列表随机生成一名限时停留的云游奇遇商人 */
+export function rollWanderingMerchant(
+  unlockedRegions: RegionId[],
+  rng: () => number,
+): WanderingMerchantState {
+  const safeRegions: RegionId[] = unlockedRegions.length > 0 ? unlockedRegions : ['heifeng'];
+  const regionId = safeRegions[Math.floor(rng() * safeRegions.length)] ?? 'heifeng';
+  const maxOrder = Math.max(...safeRegions.map((r) => REGION_ORDER[r] ?? 1));
+  const bp = WANDERING_BLUEPRINTS[Math.floor(rng() * WANDERING_BLUEPRINTS.length)] ?? WANDERING_BLUEPRINTS[0];
+
+  const eligible = bp.offerPool.filter((o) => (o.minRegionOrder ?? 1) <= maxOrder);
+  const picked = eligible.slice(0, 4);
+
+  const offers: WanderingMerchantOffer[] = picked.map((entry, idx) => {
+    const basePrice = ITEMS[entry.itemId]?.price ?? 100;
+    const unitPrice = Math.max(10, Math.round(basePrice * entry.discount));
+    return {
+      offerId: `wm_${bp.id}_${idx}_${entry.itemId}`,
+      itemId: entry.itemId,
+      unitPrice,
+      originalUnitPrice: basePrice,
+      stock: entry.stock,
+    };
+  });
+
+  return {
+    id: `${bp.id}_${Date.now()}`,
+    name: bp.name,
+    title: bp.title,
+    greeting: bp.greeting,
+    regionId,
+    remainingBattles: 3,
+    offers,
+  };
+}
+
+/** 装备/物品回收单价（向城池商铺出售淘汰装备固定按 50% 参考价折现） */
+export function getSellUnitPrice(itemId: string): number {
+  const base = ITEMS[itemId]?.price ?? 20;
+  return Math.max(5, Math.floor(base * 0.5));
+}

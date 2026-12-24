@@ -1,0 +1,77 @@
+import type { Faction, QualityTier, StatusType } from '@sanguo/core';
+
+const FACTION_META: Record<Faction, { label: string; cls: string }> = {
+  wei: { label: '魏', cls: 'bg-[#1d4e89] text-white' },
+  shu: { label: '蜀', cls: 'bg-[#2a6f4e] text-white' },
+  wu: { label: '吴', cls: 'bg-[#b8332a] text-white' },
+  qun: { label: '群', cls: 'bg-[#6b3fa0] text-white' },
+};
+
+export function FactionBadge({ faction }: { faction: Faction }) {
+  const meta = FACTION_META[faction];
+  return (
+    <span
+      className={`inline-flex items-center justify-center rounded px-1.5 py-0.5 text-xs font-bold leading-none ${meta.cls}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+/** 五档角色与装备品质高对比度配色（白/绿/蓝/紫/金） */
+export const QUALITY_STYLE: Record<
+  QualityTier,
+  { name: string; badgeCls: string; ringCls: string; textCls: string }
+> = {
+  common: {
+    name: '凡品',
+    badgeCls: 'bg-stone-200 text-stone-800 border border-stone-400',
+    ringCls: 'border-stone-400 bg-white',
+    textCls: 'text-stone-700',
+  },
+  fine: {
+    name: '良品',
+    badgeCls: 'bg-emerald-600 text-white',
+    ringCls: 'border-emerald-500 bg-emerald-50/40',
+    textCls: 'text-emerald-700',
+  },
+  rare: {
+    name: '名将',
+    badgeCls: 'bg-blue-600 text-white',
+    ringCls: 'border-blue-500 bg-blue-50/40',
+    textCls: 'text-blue-700',
+  },
+  epic: {
+    name: '无双',
+    badgeCls: 'bg-purple-600 text-white',
+    ringCls: 'border-purple-500 bg-purple-50/50',
+    textCls: 'text-purple-700',
+  },
+  legendary: {
+    name: '神品',
+    badgeCls: 'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950',
+    ringCls: 'border-amber-500 bg-amber-50/60 ring-2 ring-amber-400/40',
+    textCls: 'text-amber-700',
+  },
+};
+
+export function QualityBadge({ quality }: { quality?: QualityTier }) {
+  const meta = QUALITY_STYLE[quality ?? 'common'] ?? QUALITY_STYLE.common;
+  return (
+    <span
+      className={`inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[11px] font-extrabold leading-none ${meta.badgeCls}`}
+    >
+      {meta.name}
+    </span>
+  );
+}
+
+export const STATUS_DISPLAY: Record<StatusType, { name: string; cls: string }> = {
+  stun: { name: '眩晕', cls: 'bg-amber-500 text-slate-950' },
+  silence: { name: '沉默', cls: 'bg-blue-600 text-white' },
+  imprison: { name: '画地成牢', cls: 'bg-purple-600 text-white' },
+  burn: { name: '灼烧', cls: 'bg-orange-600 text-white' },
+  defenseDown: { name: '破防', cls: 'bg-rose-600 text-white' },
+  attackUp: { name: '鼓舞', cls: 'bg-yellow-500 text-slate-950' },
+  shield: { name: '护盾', cls: 'bg-sky-500 text-slate-950' },
+};

@@ -1,0 +1,361 @@
+import type { EquipSlot, ItemDef } from '../types/index.js';
+
+export const EQUIP_SLOTS: Array<{ slot: EquipSlot; label: string; statHint: string }> = [
+  { slot: 'weapon', label: '武器', statHint: '主攻' },
+  { slot: 'helmet', label: '头饰', statHint: '真气/生命' },
+  { slot: 'armor', label: '衣服', statHint: '生命/防御' },
+  { slot: 'bracer', label: '护腕', statHint: '攻防兼备' },
+  { slot: 'boots', label: '鞋子', statHint: '抢先手速度' },
+];
+
+export const ITEMS: Record<string, ItemDef> = {
+  // === 补给丹药 ===
+  jin_chuang_yao: {
+    id: 'jin_chuang_yao',
+    name: '金疮药',
+    category: 'consumable',
+    quality: 'common',
+    price: 25,
+    healHp: 110,
+    description: '行军常备良药，恢复单名友军 110 点生命。',
+  },
+  da_huan_dan: {
+    id: 'da_huan_dan',
+    name: '大还丹',
+    category: 'consumable',
+    quality: 'fine',
+    price: 65,
+    healHp: 240,
+    healMp: 45,
+    description: '上乘秘药，恢复单名友军 240 点生命与 45 点真气。',
+  },
+  huan_hun_san: {
+    id: 'huan_hun_san',
+    name: '还魂散',
+    category: 'consumable',
+    quality: 'rare',
+    price: 90,
+    healHp: 140,
+    revive: true,
+    description: '令阵亡队友起死回生，并恢复 140 点生命。',
+  },
+
+  // === 养成材料（洗髓升品 & 技能突破） ===
+  xi_sui_dan: {
+    id: 'xi_sui_dan',
+    name: '洗髓丹',
+    category: 'material',
+    quality: 'rare',
+    price: 95,
+    description:
+      '道门秘炼灵丹，在【驿馆】用于提升角色品质（凡品→良品→名将→无双→神品）。失败绝不掉品质，且积累洗髓灵气满 100% 下次必成！',
+  },
+  wu_xue_can_ye: {
+    id: 'wu_xue_can_ye',
+    name: '武学残页',
+    category: 'material',
+    quality: 'fine',
+    price: 55,
+    description:
+      '记载前人招式心得的古籍残页。在【驿馆】可为任意技能直接灌注 45 点熟练度，也是技能突破「精通/大成/化境」的必需材料！',
+  },
+
+  // === 招降灵符 ===
+  chu_ji_zhao_xiang_fu: {
+    id: 'chu_ji_zhao_xiang_fu',
+    name: '初级招降符',
+    category: 'talisman',
+    quality: 'common',
+    price: 35,
+    captureBonus: 0.2,
+    description: '战阵招降成功率额外提升 20%，对残血或受控敌将效果极佳。',
+  },
+  zhong_ji_zhao_xiang_fu: {
+    id: 'zhong_ji_zhao_xiang_fu',
+    name: '玄光招降符',
+    category: 'talisman',
+    quality: 'rare',
+    price: 85,
+    captureBonus: 0.38,
+    description: '道门秘制招降灵符，招降成功率额外提升 38%，常用于收服名将。',
+  },
+
+  // === 技能书 ===
+  book_she_ming: {
+    id: 'book_she_ming',
+    name: '《舍命一击秘卷》',
+    category: 'skill_book',
+    quality: 'rare',
+    price: 140,
+    teachesSkillId: 'she_ming_yi_ji',
+    description: '在驿馆研习后学会【舍命一击】：自损血量换取按 BOSS 最大生命比例的重创。',
+  },
+  book_huo_shao: {
+    id: 'book_huo_shao',
+    name: '《火烧燎原残卷》',
+    category: 'skill_book',
+    quality: 'rare',
+    price: 140,
+    teachesSkillId: 'huo_shao_liao_yuan',
+    description: '在驿馆研习后学会【火烧燎原】：全体火攻并附加持续灼烧。',
+  },
+  book_hua_di: {
+    id: 'book_hua_di',
+    name: '《画地成牢符录》',
+    category: 'skill_book',
+    quality: 'epic',
+    price: 160,
+    teachesSkillId: 'hua_di_cheng_lao',
+    description: '在驿馆研习后学会【画地成牢】：强控禁锢并打断 BOSS 任意蓄力大招。',
+  },
+  book_chen_mo: {
+    id: 'book_chen_mo',
+    name: '《封言秘术》',
+    category: 'skill_book',
+    quality: 'rare',
+    price: 120,
+    teachesSkillId: 'feng_yan_chen_mo',
+    description: '在驿馆研习后学会【封言沉默】：封印绝技 2 回合，打断法系大招。',
+  },
+  book_hui_chun: {
+    id: 'book_hui_chun',
+    name: '《青囊回春诀》',
+    category: 'skill_book',
+    quality: 'fine',
+    price: 120,
+    teachesSkillId: 'hui_chun_shu',
+    description: '在驿馆研习后学会【回春术】：强力单体回血，保驾护航。',
+  },
+
+  // === 槽位 1：武器（主攻击） ===
+  weapon_bronze_blade: {
+    id: 'weapon_bronze_blade',
+    name: '百炼青铜刀',
+    category: 'weapon',
+    equipSlot: 'weapon',
+    quality: 'fine',
+    price: 95,
+    statBonus: { atk: 12, spd: 2 },
+    description: '刃口锋利，装备于【武器】槽位，攻击 +12、速度 +2。',
+  },
+  weapon_feather_fan: {
+    id: 'weapon_feather_fan',
+    name: '玄羽清风扇',
+    category: 'weapon',
+    equipSlot: 'weapon',
+    quality: 'fine',
+    price: 110,
+    statBonus: { atk: 10, maxMp: 25, spd: 4 },
+    description: '谋士趁手佳品，装备于【武器】槽位，攻击 +10、真气 +25、速度 +4。',
+  },
+  weapon_silver_spear: {
+    id: 'weapon_silver_spear',
+    name: '亮银龙胆枪',
+    category: 'weapon',
+    equipSlot: 'weapon',
+    quality: 'rare',
+    price: 210,
+    statBonus: { atk: 24, spd: 4 },
+    description: '常山名匠锻造的银枪，装备于【武器】槽位，攻击 +24、速度 +4。',
+  },
+  weapon_fangtian_halberd: {
+    id: 'weapon_fangtian_halberd',
+    name: '玄铁画戟',
+    category: 'weapon',
+    equipSlot: 'weapon',
+    quality: 'epic',
+    price: 360,
+    statBonus: { atk: 38, maxHp: 40, spd: 5 },
+    description: '虎牢关流传出的重戟，势大力沉，攻击 +38、生命 +40、速度 +5。',
+  },
+  weapon_qinggang_sword: {
+    id: 'weapon_qinggang_sword',
+    name: '青釭神剑',
+    category: 'weapon',
+    equipSlot: 'weapon',
+    quality: 'legendary',
+    price: 580,
+    statBonus: { atk: 56, maxMp: 35, spd: 8 },
+    description: '削铁如泥的许昌绝世神兵，攻击 +56、真气 +35、速度 +8。',
+  },
+
+  // === 槽位 2：头饰（主真气与生命） ===
+  helmet_cloth_cap: {
+    id: 'helmet_cloth_cap',
+    name: '青布儒冠',
+    category: 'helmet',
+    equipSlot: 'helmet',
+    quality: 'common',
+    price: 70,
+    statBonus: { maxMp: 20, maxHp: 25 },
+    description: '清心凝神的儒生纶巾，装备于【头饰】槽位，真气 +20、生命 +25。',
+  },
+  helmet_crimson_helm: {
+    id: 'helmet_crimson_helm',
+    name: '赤缨精铁盔',
+    category: 'helmet',
+    equipSlot: 'helmet',
+    quality: 'fine',
+    price: 125,
+    statBonus: { maxHp: 48, maxMp: 25, def: 4 },
+    description: '军中精锐红缨铁盔，装备于【头饰】槽位，生命 +48、真气 +25、防御 +4。',
+  },
+  helmet_purple_crown: {
+    id: 'helmet_purple_crown',
+    name: '紫金束发冠',
+    category: 'helmet',
+    equipSlot: 'helmet',
+    quality: 'rare',
+    price: 220,
+    statBonus: { maxHp: 75, maxMp: 45, def: 6 },
+    description: '镶嵌紫玉的名将束发冠，生命 +75、真气 +45、防御 +6。',
+  },
+  helmet_wolong_crown: {
+    id: 'helmet_wolong_crown',
+    name: '卧龙玄羽冠',
+    category: 'helmet',
+    equipSlot: 'helmet',
+    quality: 'epic',
+    price: 350,
+    statBonus: { maxHp: 110, maxMp: 70, def: 9, spd: 3 },
+    description: '运筹帷幄的玄羽法冠，生命 +110、真气 +70、防御 +9、速度 +3。',
+  },
+
+  // === 槽位 3：衣服（主生命与防御） ===
+  armor_iron_vest: {
+    id: 'armor_iron_vest',
+    name: '鱼鳞锁子甲',
+    category: 'armor',
+    equipSlot: 'armor',
+    quality: 'fine',
+    price: 100,
+    statBonus: { maxHp: 55, def: 8 },
+    description: '精铁编织软甲，装备于【衣服】槽位，生命 +55、防御 +8。',
+  },
+  armor_jiangdong_robe: {
+    id: 'armor_jiangdong_robe',
+    name: '江东赤锦袍',
+    category: 'armor',
+    equipSlot: 'armor',
+    quality: 'rare',
+    price: 215,
+    statBonus: { maxHp: 95, def: 13, maxMp: 20 },
+    description: '东吴织锦护心战袍，生命 +95、防御 +13、真气 +20。',
+  },
+  armor_hulao_heavy: {
+    id: 'armor_hulao_heavy',
+    name: '虎牢玄铁重甲',
+    category: 'armor',
+    equipSlot: 'armor',
+    quality: 'epic',
+    price: 370,
+    statBonus: { maxHp: 155, def: 21 },
+    description: '硬扛虎牢铁骑的玄铁重铠，生命 +155、防御 +21。',
+  },
+  armor_xuannv_robe: {
+    id: 'armor_xuannv_robe',
+    name: '玄女流云仙袍',
+    category: 'armor',
+    equipSlot: 'armor',
+    quality: 'legendary',
+    price: 600,
+    statBonus: { maxHp: 220, def: 28, maxMp: 50 },
+    description: '织入九天星辉的绝世法衣，生命 +220、防御 +28、真气 +50。',
+  },
+
+  // === 槽位 4：护腕（主攻防兼备） ===
+  bracer_copper_guard: {
+    id: 'bracer_copper_guard',
+    name: '熟铜护臂',
+    category: 'bracer',
+    equipSlot: 'bracer',
+    quality: 'common',
+    price: 68,
+    statBonus: { atk: 6, def: 4 },
+    description: '贴合手腕的熟铜护具，装备于【护腕】槽位，攻击 +6、防御 +4。',
+  },
+  bracer_dragon_iron: {
+    id: 'bracer_dragon_iron',
+    name: '玄铁龙纹腕',
+    category: 'bracer',
+    equipSlot: 'bracer',
+    quality: 'fine',
+    price: 130,
+    statBonus: { atk: 11, def: 7, maxHp: 20 },
+    description: '雕有古龙纹的玄铁护腕，攻击 +11、防御 +7、生命 +20。',
+  },
+  bracer_pojun_gold: {
+    id: 'bracer_pojun_gold',
+    name: '破军金丝护腕',
+    category: 'bracer',
+    equipSlot: 'bracer',
+    quality: 'rare',
+    price: 230,
+    statBonus: { atk: 18, def: 11, maxHp: 35 },
+    description: '金丝缠绕的破军护腕，攻击 +18、防御 +11、生命 +35。',
+  },
+  bracer_warlord: {
+    id: 'bracer_warlord',
+    name: '霸王摧山护腕',
+    category: 'bracer',
+    equipSlot: 'bracer',
+    quality: 'epic',
+    price: 365,
+    statBonus: { atk: 27, def: 16, maxHp: 60 },
+    description: '虎牢战神同源锻法的重护腕，攻击 +27、防御 +16、生命 +60。',
+  },
+
+  // === 槽位 5：鞋子（主速度，抢先手断 BOSS 大招的灵魂装备！） ===
+  boots_swift_cloth: {
+    id: 'boots_swift_cloth',
+    name: '疾风布履',
+    category: 'boots',
+    equipSlot: 'boots',
+    quality: 'common',
+    price: 65,
+    statBonus: { spd: 5, def: 2 },
+    description: '轻盈耐磨的行军布鞋，装备于【鞋子】槽位，速度 +5、防御 +2。',
+  },
+  boots_wind_leather: {
+    id: 'boots_wind_leather',
+    name: '追风皮靴',
+    category: 'boots',
+    equipSlot: 'boots',
+    quality: 'fine',
+    price: 120,
+    statBonus: { spd: 9, def: 4, maxHp: 20 },
+    description: '游侠最爱的轻便皮靴，助你抢在 BOSS 前出手控场！速度 +9、防御 +4、生命 +20。',
+  },
+  boots_cloud_rider: {
+    id: 'boots_cloud_rider',
+    name: '踏云轻骑靴',
+    category: 'boots',
+    equipSlot: 'boots',
+    quality: 'rare',
+    price: 225,
+    statBonus: { spd: 14, def: 7, maxHp: 35 },
+    description: '徐州精骑战靴，健步如飞，速度 +14、防御 +7、生命 +35。',
+  },
+  boots_chitu_war: {
+    id: 'boots_chitu_war',
+    name: '赤兔追日战靴',
+    category: 'boots',
+    equipSlot: 'boots',
+    quality: 'epic',
+    price: 375,
+    statBonus: { spd: 21, def: 11, atk: 8 },
+    description: '仿赤兔马迅捷之势所铸战靴，速度 +21、防御 +11、攻击 +8。',
+  },
+};
+
+export function isEquipmentItem(item: ItemDef): boolean {
+  return Boolean(item.equipSlot);
+}
+
+export function getItemDef(itemId: string): ItemDef {
+  const item = ITEMS[itemId];
+  if (!item) {
+    throw new Error(`未知道具 ID: ${itemId}`);
+  }
+  return item;
+}
