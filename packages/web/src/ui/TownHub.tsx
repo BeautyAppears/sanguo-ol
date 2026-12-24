@@ -2,6 +2,7 @@ import {
   getQuestProgress,
   getRegionDef,
   getUnlockedMentorLetters,
+  isRegionUnlocked,
   SIDE_QUESTS,
 } from '@sanguo/core';
 import {
@@ -25,14 +26,15 @@ import { StageSelectPanel } from './StageSelectPanel.js';
 import { TavernPanel } from './TavernPanel.js';
 
 export function TownHub() {
-  const { gameState, townTab, setTownTab, returnToTitle } = useGameStore();
+  const { gameState, saveStatus, townTab, setTownTab, returnToTitle } = useGameStore();
   const [showSaveModal, setShowSaveModal] = useState(false);
   if (!gameState) return null;
 
   const hero = gameState.roster.find((u) => u.isHero) ?? gameState.roster[0];
   const currentRegion = getRegionDef(gameState.currentRegionId ?? 'heifeng');
+  // 修复 #28：仅统计已解锁城池的可领支线数量，避免锁定城池出现无法领取的红点
   const readyQuestCount = SIDE_QUESTS.filter(
-    (q) => getQuestProgress(gameState, q).ready,
+    (q) => isRegionUnlocked(gameState, q.regionId) && getQuestProgress(gameState, q).ready,
   ).length;
   const unclaimedLetters = getUnlockedMentorLetters(gameState).filter(
     (l) => !gameState.claimedLetterIds.includes(l.id),
@@ -57,7 +59,7 @@ export function TownHub() {
     { id: 'market', label: '集市', icon: Store, badge: hasScamAlert ? '!' : undefined },
     {
       id: 'mentor',
-      label: '师徒',
+      label: '江湖',
       icon: Mail,
       badge: unclaimedLetters > 0 ? unclaimedLetters : undefined,
     },
@@ -98,10 +100,17 @@ export function TownHub() {
               type="button"
               onClick={() => setShowSaveModal(true)}
               title="存档与备份"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#3a4254] bg-[#222a3a] px-2 py-1.5 text-xs font-bold text-[#e2e8f0] active:scale-95"
+              className={`relative inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold active:scale-95 ${
+                saveStatus !== 'saved'
+                  ? 'border-rose-400 bg-rose-900/80 text-rose-100'
+                  : 'border-[#3a4254] bg-[#222a3a] text-[#e2e8f0]'
+              }`}
             >
               <Save className="h-4 w-4 text-[#f4d58d]" />
-              <span>存档</span>
+              <span>{saveStatus !== 'saved' ? '未保存' : '存档'}</span>
+              {saveStatus !== 'saved' && (
+                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-rose-500" />
+              )}
             </button>
             <button
               type="button"

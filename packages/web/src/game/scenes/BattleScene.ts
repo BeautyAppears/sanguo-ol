@@ -1,5 +1,6 @@
 import type { BattleEvent, BattleState } from '@sanguo/core';
 import Phaser from 'phaser';
+import { READY_CHIBI_KEYS } from '../chibiAssets.js';
 import { applyRetinaCamera, getLogicalSize } from '../config.js';
 import { battleBus, type PlayBatchPayload } from '../eventBus.js';
 import { ChibiUnit } from '../sprites/ChibiUnit.js';
@@ -45,7 +46,7 @@ export class BattleScene extends Phaser.Scene {
     this.unsubs.push(
       battleBus.on('battle:sync', (state) => {
         this.currentState = state;
-        this.rebuildOrSyncUnits(state);
+        this.ensureTexturesThenRebuild(state);
       }),
       battleBus.on('battle:selectTarget', (targetId) => {
         this.selectedTargetId = targetId;
@@ -61,14 +62,18 @@ export class BattleScene extends Phaser.Scene {
       }),
     );
 
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanup = () => {
       this.scale.off('resize', this.handleResize, this);
       this.unsubs.forEach((fn) => fn());
       this.unsubs = [];
       this.unitMap.clear();
       this.pendingQueue = [];
       this.isPlaying = false;
-    });
+    };
+
+    // 同时绑定 SHUTDOWN 与 DESTROY，确保 game.destroy(true) 时 100% 释放监听
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
 
     battleBus.emit('phaser:ready', undefined);
   }
@@ -169,6 +174,41 @@ export class BattleScene extends Phaser.Scene {
     return Phaser.Math.Clamp((minDim / 430) * crowdFactor, 0.64, 0.98);
   }
 
+  /**
+   * 检查本场状态中是否出现尚未加载的高清 Q 版纹理（例如奇遇刚获赠的双盗贼、爬塔直攀下一层的新 BOSS）：
+   * 若存在则当场动态热加载完成后再构建单位，彻底杜绝回退到简陋占位图。
+   */
+  private ensureTexturesThenRebuild(state: BattleState): void {
+    const missingKeys = Array.from(
+      new Set(
+        state.units
+          .map((u) => u.appearance.textureKey)
+          .filter((key) => READY_CHIBI_KEYS.has(key) && !this.textures.exists(key)),
+      ),
+    );
+
+    if (missingKeys.length === 0) {
+      this.rebuildOrSyncUnits(state);
+      battleBus.emit('phaser:battleSynced', state.battleId);
+      return;
+    }
+
+    for (const key of missingKeys) {
+      this.load.image(key, `/assets/chibi/${key}.webp`);
+    }
+    this.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      if (!this.scene || !this.scene.isActive()) return;
+      const latest = this.currentState ?? state;
+      for (const sprite of this.unitMap.values()) {
+        sprite.destroy();
+      }
+      this.unitMap.clear();
+      this.rebuildOrSyncUnits(latest);
+      battleBus.emit('phaser:battleSynced', latest.battleId);
+    });
+    this.load.start();
+  }
+
   private rebuildOrSyncUnits(state: BattleState): void {
     const existingIds = new Set(this.unitMap.keys());
     const incomingIds = new Set(state.units.map((u) => u.uid));
@@ -255,10 +295,17 @@ export class BattleScene extends Phaser.Scene {
     this.isPlaying = true;
     while (this.pendingQueue.length > 0) {
       const batch = this.pendingQueue.shift()!;
-      await this.playEvents(batch.events, batch.speedMultiplier);
-      this.currentState = batch.nextState;
-      this.rebuildOrSyncUnits(batch.nextState);
-      batch.onComplete();
+      try {
+        await this.playEvents(batch.events, batch.speedMultiplier);
+        if (this.scene && this.scene.isActive()) {
+          this.currentState = batch.nextState;
+          this.rebuildOrSyncUnits(batch.nextState);
+        }
+      } catch (err) {
+        console.warn('[BattleScene] 演出播放异常，自动恢复状态:', err);
+      } finally {
+        batch.onComplete();
+      }
     }
     this.isPlaying = false;
   }

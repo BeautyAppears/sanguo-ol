@@ -74,6 +74,7 @@ function applyOrRefreshStatus(
   duration: number,
   value?: number,
   sourceId?: string,
+  freshThisTurn = false,
 ): void {
   const existing = target.statuses.find((s) => s.type === type);
   if (existing) {
@@ -81,8 +82,11 @@ function applyOrRefreshStatus(
     if (value !== undefined) {
       existing.value = Math.max(existing.value ?? 0, value);
     }
+    if (freshThisTurn) {
+      existing.freshThisTurn = true;
+    }
   } else {
-    target.statuses.push({ type, remainingTurns: duration, value, sourceId });
+    target.statuses.push({ type, remainingTurns: duration, value, sourceId, freshThisTurn });
   }
 }
 
@@ -192,12 +196,6 @@ function advanceToNextActor(state: BattleState, events: BattleEvent[], rng: RngF
       state.round += 1;
       state.turnOrder = buildTurnOrder(state.units);
       state.turnCursor = 0;
-      // 新回合开始：BOSS 控制韧性自然衰减，确保下一次大招蓄力时能再次被精准打断
-      for (const u of state.units) {
-        if (u.alive && u.controlResilience > 0) {
-          u.controlResilience -= 1;
-        }
-      }
       events.push({ type: 'round_start', round: state.round });
       addLog(state, events, `—— 第 ${state.round} 回合 ——`);
     }
@@ -216,10 +214,14 @@ function advanceToNextActor(state: BattleState, events: BattleEvent[], rng: RngF
       }
     }
 
-    // 结算回合开始时的灼烧持续伤害
+    // 结算回合开始时的灼烧持续伤害（修复 #14：触发当即扣减 1 次持续次数，致死后复活绝不额外多扣）
     const burn = actor.statuses.find((s) => s.type === 'burn' && s.remainingTurns > 0);
     if (burn) {
       const burnDmg = Math.max(8, Math.round(burn.value ?? actor.maxHp * 0.08));
+      burn.remainingTurns -= 1;
+      if (burn.remainingTurns <= 0) {
+        actor.statuses = actor.statuses.filter((s) => s !== burn);
+      }
       actor.hp = Math.max(0, actor.hp - burnDmg);
       const killed = actor.hp <= 0;
       if (killed) {
@@ -256,6 +258,15 @@ function advanceToNextActor(state: BattleState, events: BattleEvent[], rng: RngF
 
 function tickStatusesOnTurnEnd(unit: BattleUnit): void {
   for (const status of unit.statuses) {
+    // 灼烧已在回合开始结算时消耗过持续次数，此处不重复扣减
+    if (status.type === 'burn') {
+      continue;
+    }
+    // 修复 #7：本回合行动新施加给自身的增益（如防御护盾、铁壁护心）不在同回合立刻被扣减
+    if (status.freshThisTurn) {
+      status.freshThisTurn = false;
+      continue;
+    }
     status.remainingTurns -= 1;
   }
   unit.statuses = unit.statuses.filter((s) => s.remainingTurns > 0);
@@ -528,18 +539,24 @@ function performSkill(
   // 治疗 / 护盾增益类技能（无双天赋「妙手回春」可将溢出治疗转为护盾）
   if (skill.kind === 'heal') {
     for (const target of targets) {
+      const isSelfTarget = target.uid === actor.uid;
       if (skill.power > 0) {
         const healAmt = Math.max(15, Math.round(effectiveAtk * skill.power * (0.95 + rng() * 0.1)));
         const before = target.hp;
         target.hp = Math.min(target.maxHp, target.hp + healAmt);
         const actualHeal = target.hp - before;
         const overflow = Math.max(0, healAmt - actualHeal);
-        events.push({ type: 'heal', actorId: actor.uid, targetId: target.uid, amount: actualHeal > 0 ? actualHeal : healAmt });
-        addLog(state, events, `${target.name} 恢复了 ${actualHeal > 0 ? actualHeal : healAmt} 点生命。`);
+        // 修复 #26：如实汇报真实恢复量，满血时不虚报理论治疗量
+        if (actualHeal > 0) {
+          events.push({ type: 'heal', actorId: actor.uid, targetId: target.uid, amount: actualHeal });
+          addLog(state, events, `${target.name} 恢复了 ${actualHeal} 点生命。`);
+        } else {
+          addLog(state, events, `${target.name} 生命已满。`);
+        }
 
         if (overflow > 0 && actorTalent?.overhealShieldRatio) {
           const shieldBonus = Math.max(8, Math.round(overflow * actorTalent.overhealShieldRatio));
-          applyOrRefreshStatus(target, 'shield', 2, shieldBonus, actor.uid);
+          applyOrRefreshStatus(target, 'shield', 2, shieldBonus, actor.uid, isSelfTarget);
           events.push({ type: 'status_applied', targetId: target.uid, status: 'shield', duration: 2 });
           addLog(state, events, `【妙手回春】溢出治疗化作 ${shieldBonus} 点护盾守护 ${target.name}！`);
         }
@@ -547,7 +564,7 @@ function performSkill(
       for (const eff of skill.effects ?? []) {
         if (rng() <= eff.chance) {
           const val = eff.status === 'shield' ? Math.round(effectiveAtk * (eff.valueScale ?? 1.0)) : undefined;
-          applyOrRefreshStatus(target, eff.status, eff.duration, val, actor.uid);
+          applyOrRefreshStatus(target, eff.status, eff.duration, val, actor.uid, isSelfTarget);
           events.push({ type: 'status_applied', targetId: target.uid, status: eff.status, duration: eff.duration });
         }
       }
@@ -607,7 +624,8 @@ function performSkill(
           : skill.targetMaxHpPercent;
         const percentPart = Math.round(target.maxHp * hpRatio);
         const atkPart = Math.round(effectiveAtk * skill.power);
-        rawDmg = Math.round((percentPart + atkPart) * defenseFactor * targetDefMul);
+        // 修复 #16：无双天赋（如「诡道借势」）统一作用于含舍命一击在内的进攻伤害
+        rawDmg = Math.round((percentPart + atkPart) * defenseFactor * talentAtkMul * targetDefMul);
       } else {
         const base = Math.max(8, effectiveAtk * skill.power - target.def * 0.48);
         rawDmg = Math.max(
@@ -640,14 +658,22 @@ function performSkill(
       );
     }
 
-    // 无双天赋【暗影轻身】：普通攻击概率触发 65% 威力追击
+    // 无双天赋【暗影轻身】：普通攻击概率触发 65% 威力追击（修复 #17：正确吃破防、天赋与减伤倍率）
     if (
       skill.kind === 'basic' &&
       target.alive &&
       actorTalent?.basicFollowUpChance &&
       rng() <= actorTalent.basicFollowUpChance
     ) {
-      const followRaw = Math.max(8, Math.round((effectiveAtk * 0.65 - target.def * 0.35) * 1.0));
+      const followDefFactor = hasStatus(target, 'defenseDown') ? 1.3 : 1.0;
+      const followTargetDefMul =
+        targetTalent?.lowHpDamageReduce && target.hp / target.maxHp < 0.5
+          ? 1 - targetTalent.lowHpDamageReduce
+          : 1.0;
+      const followRaw = Math.max(
+        8,
+        Math.round((effectiveAtk * 0.65 - target.def * 0.35) * followDefFactor * followTargetDefMul),
+      );
       const followFinal = absorbWithShield(target, followRaw);
       target.hp = Math.max(0, target.hp - followFinal);
       const killed = target.hp <= 0;
@@ -661,11 +687,10 @@ function performSkill(
 
     if (!target.alive) continue;
 
-    // 结算技能附加状态与【打断 BOSS 蓄力大招】核心机制
+    // 结算技能附加状态与【打断 BOSS 蓄力大招】核心机制（修复 #15：BOSS 控制韧性真正防连续眩晕）
     for (const eff of skill.effects ?? []) {
       const isHardControl = eff.status === 'stun' || eff.status === 'silence' || eff.status === 'imprison';
 
-      // 若 BOSS 正在蓄力且该控制可打断，无控制韧性时必定精准破招！
       const canInterruptCharge =
         Boolean(target.charging) && target.charging!.interruptibleBy.includes(eff.status);
 
@@ -673,10 +698,11 @@ function performSkill(
       if (canInterruptCharge && target.controlResilience === 0) {
         hitChance = 1.0;
       } else if (target.isBoss && isHardControl && target.controlResilience > 0) {
-        hitChance = canInterruptCharge ? 0.55 : 0.25;
+        // 非蓄力回合 BOSS 处于控制韧性保护期时直接免疫连续硬控，确保不会无限眩晕锁死
+        hitChance = canInterruptCharge ? 0.65 : 0;
       }
 
-      if (rng() <= hitChance) {
+      if (hitChance > 0 && rng() <= hitChance) {
         const statusVal =
           eff.status === 'burn'
             ? Math.max(12, Math.round(effectiveAtk * (eff.valueScale ?? 0.45)))
@@ -688,6 +714,11 @@ function performSkill(
           status: eff.status,
           duration: eff.duration,
         });
+
+        // 只要 BOSS 被任意硬控命中（含非蓄力晕/牢/默），即赋予 1 次行动周期的韧性防连续永控
+        if (target.isBoss && isHardControl) {
+          target.controlResilience = Math.max(target.controlResilience, 1);
+        }
 
         if (canInterruptCharge && target.charging) {
           const brokenName = target.charging.name;
@@ -726,7 +757,13 @@ function performSkill(
           duration: 0,
           resisted: true,
         });
-        addLog(state, events, `${target.name} 抵抗了状态效果！`);
+        addLog(
+          state,
+          events,
+          hitChance === 0
+            ? `${target.name} 处于【控制韧性】保护期，免疫本次连续控制！`
+            : `${target.name} 抵抗了状态效果！`,
+        );
       }
     }
   }
@@ -767,11 +804,18 @@ export function executeBattleCommand(
     }
     performSkill(state, actor, skill, command.targetId, events, rng);
   } else if (command.type === 'item') {
+    // 修复 #30：严格执行战斗模式 allowItems 限制与丹药类别校验
+    if (!state.allowItems) {
+      throw new Error('当前战斗模式禁止使用道具');
+    }
     const count = state.inventory[command.itemId] ?? 0;
     if (count <= 0) {
       throw new Error('背包中该道具数量不足');
     }
     const item = getItemDef(command.itemId);
+    if (item.category !== 'consumable') {
+      throw new Error(`【${item.name}】不是可在战斗中使用的补给丹药`);
+    }
     const target = state.units.find((u) => u.uid === command.targetId && u.side === 'ally');
     if (!target) {
       throw new Error('请选择有效的友方目标');
@@ -812,6 +856,9 @@ export function executeBattleCommand(
       `${actor.name} 对 ${target.name} 使用了【${item.name}】${revived ? '，成功救活队友！' : '。'}`,
     );
   } else if (command.type === 'capture') {
+    if (!state.allowCapture) {
+      throw new Error('当前战斗模式禁止招降');
+    }
     const target = state.units.find((u) => u.uid === command.targetId && u.side === 'enemy' && u.alive);
     if (!target || !target.capturable || target.isBoss) {
       throw new Error('该目标不可招降');
@@ -867,7 +914,8 @@ export function executeBattleCommand(
     }
   } else if (command.type === 'defend') {
     const shieldVal = Math.max(20, Math.round(actor.maxHp * 0.16));
-    applyOrRefreshStatus(actor, 'shield', 1, shieldVal, actor.uid);
+    // 修复 #7：标记为本回合新施加的自身增益，行动结束时不立即过期，能稳稳抵挡敌方下一次出手
+    applyOrRefreshStatus(actor, 'shield', 1, shieldVal, actor.uid, true);
     actor.mp = Math.min(actor.maxMp, actor.mp + 12);
     events.push({ type: 'defend', actorId: actor.uid });
     addLog(state, events, `${actor.name} 严阵防御，凝聚 ${shieldVal} 点护盾并回复 12 点真气。`);
@@ -916,6 +964,7 @@ export function advanceEnemyTurn(
           performSkill(state, actor, ultimateSkill, undefined, events, rng);
         }
         tickStatusesOnTurnEnd(actor);
+        if (actor.controlResilience > 0) actor.controlResilience -= 1;
         advanceToNextActor(state, events, rng);
         return { state, events };
       }
@@ -941,12 +990,14 @@ export function advanceEnemyTurn(
       });
       addLog(state, events, `⚠ ${chosen.warningText}`);
       tickStatusesOnTurnEnd(actor);
+      // 蓄力回合本身代表 BOSS 已完整执行 1 回合行动，此时自然衰减控制韧性，保证玩家能精准打断本次大招
+      if (actor.controlResilience > 0) actor.controlResilience -= 1;
       advanceToNextActor(state, events, rng);
       return { state, events };
     }
   }
 
-  // 普通敌方与 BOSS 非蓄力回合的智能选技
+  // 普通敌方与 BOSS 非蓄力回合的智能选技（修复 #19：多伤员时药童优先释放群体治疗【青囊济世】）
   const availableSkills = actor.skillIds
     .map((id) => getSkillDef(id))
     .filter((s) => {
@@ -957,13 +1008,23 @@ export function advanceEnemyTurn(
 
   let chosenSkill = getSkillDef('basic_attack');
   const allies = state.units.filter((u) => u.side === 'enemy' && u.alive);
-  const injuredAlly = allies.find((u) => u.hp / u.maxHp < 0.65);
+  const injuredAllies = allies
+    .filter((u) => u.hp / u.maxHp < 0.72)
+    .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+  const injuredAlly = injuredAllies[0];
 
-  const healSkill = availableSkills.find((s) => s.kind === 'heal');
+  const groupHealSkill = availableSkills.find(
+    (s) => s.kind === 'heal' && s.targetType === 'all_allies' && s.power >= 1.0,
+  );
+  const singleHealSkill = availableSkills.find(
+    (s) => s.kind === 'heal' && s.targetType === 'single_ally',
+  );
   const specialSkills = availableSkills.filter((s) => s.kind !== 'basic' && s.kind !== 'heal');
 
-  if (healSkill && injuredAlly && rng() < 0.75) {
-    chosenSkill = healSkill;
+  if (injuredAllies.length >= 2 && groupHealSkill && rng() < 0.85) {
+    chosenSkill = groupHealSkill;
+  } else if (injuredAlly && (singleHealSkill || groupHealSkill) && rng() < 0.75) {
+    chosenSkill = singleHealSkill ?? groupHealSkill!;
   } else if (specialSkills.length > 0 && rng() < 0.58) {
     chosenSkill = specialSkills[Math.floor(rng() * specialSkills.length)];
   }
@@ -971,7 +1032,6 @@ export function advanceEnemyTurn(
   const playerAllies = state.units.filter((u) => u.side === 'ally' && u.alive);
   let targetId: string | undefined;
   if (chosenSkill.targetType === 'single_enemy' && playerAllies.length > 0) {
-    // 偏向攻击随机存活我方（带一点对低血量压迫感）
     const pick = playerAllies[Math.floor(rng() * playerAllies.length)];
     targetId = pick?.uid;
   } else if (chosenSkill.targetType === 'single_ally' && injuredAlly) {
@@ -980,6 +1040,10 @@ export function advanceEnemyTurn(
 
   performSkill(state, actor, chosenSkill, targetId, events, rng);
   tickStatusesOnTurnEnd(actor);
+  // BOSS 完成一次真实行动后自然衰减控制韧性
+  if (actor.isBoss && actor.controlResilience > 0) {
+    actor.controlResilience -= 1;
+  }
   advanceToNextActor(state, events, rng);
   return { state, events };
 }
@@ -1092,12 +1156,19 @@ export function chooseAutoBattleCommand(state: BattleState, actorId: string): Ba
     }
   }
 
-  // 5. 选择最高有效倍率单体主动技（若敌方有未蓄力 BOSS 则尽量留一手硬控，打小怪直接放）
+  // 5. 选择最高有效倍率单体主动技（修复 #20：凡带有眩晕/沉默/禁锢打断效果的技能——含高顺物理技「陷阵冲锋」——遇未蓄力 BOSS 时一律留手专等断大）
   const hasBossAlive = aliveEnemies.some((e) => e.isBoss);
+  const isInterruptSkill = (sk: SkillDef) =>
+    Boolean(sk.interruptTags && sk.interruptTags.length > 0) ||
+    (sk.effects ?? []).some(
+      (e) => e.status === 'stun' || e.status === 'silence' || e.status === 'imprison',
+    );
   const offensiveSkills = usableSkills
     .filter((sk) => {
       if (sk.kind === 'basic' || sk.kind === 'heal' || sk.kind === 'sacrifice') return false;
-      if (hasBossAlive && sk.kind === 'control' && !chargingBoss) return false;
+      if (hasBossAlive && !chargingBoss && (sk.kind === 'control' || isInterruptSkill(sk))) {
+        return false;
+      }
       return true;
     })
     .sort((a, b) => b.power * (b.hits ?? 1) - a.power * (a.hits ?? 1));

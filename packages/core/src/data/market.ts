@@ -23,7 +23,7 @@ const FAIR_BLUEPRINTS: ListingBlueprint[] = [
   { sellerName: '杏林居士', title: '《青囊回春诀》×1', itemId: 'book_hui_chun', quantity: 1, priceRatio: 0.95 },
   { sellerName: '铁匠老王', title: '百炼青铜刀×1 刚出炉', itemId: 'weapon_bronze_blade', quantity: 1, priceRatio: 0.95 },
   { sellerName: '江夏巧匠', title: '玄羽清风扇×1 轻盈趁手', itemId: 'weapon_feather_fan', quantity: 1, priceRatio: 1.0 },
-  { sellerName: '许昌冠帽铺', title: '赤缨精铁盔×1 稳蓝护头', itemId: 'helmet_crimson_helm', quantity: 1, priceRatio: 0.96 },
+  { sellerName: '许昌冠帽铺', title: '赤缨精铁盔×1 凝气护头', itemId: 'helmet_crimson_helm', quantity: 1, priceRatio: 0.96 },
   { sellerName: '幽州甲坊', title: '鱼鳞锁子甲×1 护心良品', itemId: 'armor_iron_vest', quantity: 1, priceRatio: 0.95 },
   { sellerName: '徐州铁坊', title: '玄铁龙纹腕×1 攻防双加', itemId: 'bracer_dragon_iron', quantity: 1, priceRatio: 0.95 },
   { sellerName: '关中皮靴匠', title: '追风皮靴×1 抢先手断大', itemId: 'boots_wind_leather', quantity: 1, priceRatio: 0.96 },

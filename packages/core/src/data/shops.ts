@@ -123,7 +123,7 @@ const WANDERING_BLUEPRINTS: MerchantBlueprint[] = [
     id: 'master_smith',
     name: '欧冶传人·隐世铸剑师',
     title: '游历神兵奇商',
-    greeting: '行走九州寻觅识货侠士！这几件随身锻造的精良兵甲今日七折割爱！',
+    greeting: '行走九州寻觅识货侠士！这几件随身锻造的精良兵甲今日限时特惠割爱！',
     offerPool: [
       { itemId: 'weapon_silver_spear', discount: 0.75, stock: 1 },
       { itemId: 'boots_cloud_rider', discount: 0.75, stock: 1 },
@@ -158,7 +158,12 @@ export function rollWanderingMerchant(
   const maxOrder = Math.max(...safeRegions.map((r) => REGION_ORDER[r] ?? 1));
   const bp = WANDERING_BLUEPRINTS[Math.floor(rng() * WANDERING_BLUEPRINTS.length)] ?? WANDERING_BLUEPRINTS[0];
 
-  const eligible = bp.offerPool.filter((o) => (o.minRegionOrder ?? 1) <= maxOrder);
+  const eligible = [...bp.offerPool.filter((o) => (o.minRegionOrder ?? 1) <= maxOrder)];
+  // 使用 Fisher-Yates 随机洗牌，确保高阶装备与残页等靠后条目均可真实刷出
+  for (let i = eligible.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
+  }
   const picked = eligible.slice(0, 4);
 
   const offers: WanderingMerchantOffer[] = picked.map((entry, idx) => {

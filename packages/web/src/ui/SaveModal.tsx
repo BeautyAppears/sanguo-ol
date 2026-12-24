@@ -1,4 +1,4 @@
-import { Copy, Download, FolderUp, Save, X } from 'lucide-react';
+import { AlertTriangle, Copy, Download, FolderUp, RefreshCw, Save, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MANUAL_SLOTS } from '../adapters/localAdapters.js';
 import { useGameStore } from '../stores/useGameStore.js';
@@ -8,14 +8,18 @@ interface SaveModalProps {
   onClose: () => void;
 }
 
-/** 独立存档与备份浮窗（由主城顶栏【存档】入口打开，与行囊解耦） */
+/** 独立存档与备份浮窗：如实反映本地自动保存状态，提供重试、加载最新档与 JSON 备份 */
 export function SaveModal({ open, onClose }: SaveModalProps) {
   const {
     gameState,
     saveSlots,
+    saveStatus,
+    saveError,
     refreshSlots,
     saveToSlot,
     loadFromSlot,
+    retryAutoSave,
+    reloadLatestAutoSave,
     exportCurrentSave,
     importSaveFromText,
     notify,
@@ -78,12 +82,63 @@ export function SaveModal({ open, onClose }: SaveModalProps) {
             <h2 className="font-title text-base text-white">存档与备份管理</h2>
           </div>
           <p className="mt-0.5 pr-10 text-xs text-[#cbd5e1]">
-            日常进度已自动保存，此处可手动多档位备份或导出 JSON。
+            {saveStatus === 'saved'
+              ? '自动存档状态正常；此处可手动多档位备份或导出 JSON。'
+              : '⚠ 自动存档当前未同步至本地，请及时重试或导出 JSON 备份！'}
           </p>
         </div>
 
         {/* 主体可滚动区 */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          {/* 修复 #3 & #4：自动保存失败或跨标签冲突时清晰报警并给恢复手段 */}
+          {saveStatus !== 'saved' && (
+            <div className="rounded-xl border-2 border-rose-500 bg-rose-50 p-3 text-xs text-rose-950">
+              <div className="flex items-start gap-2 font-bold">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+                <span>{saveError ?? '自动保存失败，当前进度仅保存在内存中。'}</span>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {saveStatus === 'conflict' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await reloadLatestAutoSave();
+                        onClose();
+                      }}
+                      className="rounded-lg bg-[#2a6f4e] px-3 py-1.5 font-bold text-white active:scale-95"
+                    >
+                      加载最新自动档
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => retryAutoSave(true)}
+                      className="rounded-lg border border-rose-400 bg-white px-3 py-1.5 font-bold text-rose-800 active:scale-95"
+                    >
+                      以本页进度覆盖保存
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => retryAutoSave(false)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#b8332a] px-3 py-1.5 font-bold text-white active:scale-95"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    重试自动保存
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadJson}
+                  className="rounded-lg border border-[#c2ae89] bg-white px-3 py-1.5 font-bold text-[#3d3227] active:scale-95"
+                >
+                  导出当前进度备份
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             {MANUAL_SLOTS.map((slotId, index) => {
               const existing = saveSlots.find((s) => s.slotId === slotId);

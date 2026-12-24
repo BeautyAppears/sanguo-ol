@@ -33,12 +33,14 @@ type ActionTab = 'skills' | 'capture' | 'items';
 export function BattleView() {
   const {
     battle,
+    syncedBattleId,
     isAnimating,
     battleSpeed,
     autoBattle,
     selectedTargetId,
     battleSummary,
     onPhaserBattleReady,
+    onPhaserBattleSynced,
     setSelectedTarget,
     toggleBattleSpeed,
     toggleAutoBattle,
@@ -50,13 +52,14 @@ export function BattleView() {
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const phaserRef = useRef<Phaser.Game | null>(null);
+  const [mountVersion, setMountVersion] = useState(0);
   const [stageReady, setStageReady] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [actionTab, setActionTab] = useState<ActionTab>('skills');
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState(false);
 
-  // 挂载 Phaser 3 舞台：等待首帧真实布局尺寸 + 仅按本场角色按需加载 + 监听尺寸变化与上下文恢复
+  // 挂载 Phaser 3 舞台：等待首帧真实布局尺寸 + 仅按本场角色按需加载 + 监听尺寸变化与上下文丢失/恢复
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
@@ -74,6 +77,11 @@ export function BattleView() {
       setStageReady(true);
       onPhaserBattleReady();
     });
+    const unsubSynced = battleBus.on('phaser:battleSynced', (battleId) => {
+      if (cancelled) return;
+      setStageReady(true);
+      onPhaserBattleSynced(battleId);
+    });
     const unsubClick = battleBus.on('phaser:unitClicked', (uid) => {
       const currentBattle = useGameStore.getState().battle;
       const clicked = currentBattle?.units.find((u) => u.uid === uid);
@@ -90,6 +98,13 @@ export function BattleView() {
       setContextLost(true);
     };
 
+    // 修复 #8：浏览器自动恢复 WebGL 上下文时立即撤掉遮罩并重同步当前战斗
+    const handleContextRestored = () => {
+      if (cancelled) return;
+      setContextLost(false);
+      onPhaserBattleReady();
+    };
+
     const rafId = window.requestAnimationFrame(() => {
       if (cancelled || !host) return;
       const initialBattle = useGameStore.getState().battle;
@@ -103,6 +118,7 @@ export function BattleView() {
       canvasEl = host.querySelector('canvas');
       if (canvasEl) {
         canvasEl.addEventListener('webglcontextlost', handleContextLost, false);
+        canvasEl.addEventListener('webglcontextrestored', handleContextRestored, false);
       }
 
       if (typeof ResizeObserver !== 'undefined') {
@@ -123,17 +139,20 @@ export function BattleView() {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
       unsubReady();
+      unsubSynced();
       unsubClick();
       resizeObserver?.disconnect();
       if (canvasEl) {
         canvasEl.removeEventListener('webglcontextlost', handleContextLost);
+        canvasEl.removeEventListener('webglcontextrestored', handleContextRestored);
       }
       if (game) {
         game.destroy(true);
       }
+      battleBus.clearSceneListeners();
       phaserRef.current = null;
     };
-  }, [onPhaserBattleReady, setSelectedTarget]);
+  }, [mountVersion, onPhaserBattleReady, onPhaserBattleSynced, setSelectedTarget]);
 
   const activeUnit: BattleUnit | null = useMemo(() => {
     if (!battle || !battle.activeUnitId) return null;
@@ -165,9 +184,15 @@ export function BattleView() {
 
   if (!battle) return null;
 
+  const isBattleSynced = stageReady && syncedBattleId === battle.battleId;
   const chargingBoss = battle.units.find((u) => u.side === 'enemy' && u.alive && u.charging);
+  // 修复 #6：仅在本场 Phaser 舞台完成同步就绪后才解锁手动指令，彻底消除慢加载卡第一回合
   const canPlayerAct =
-    !isAnimating && battle.phase === 'player_input' && Boolean(activeUnit && activeUnit.side === 'ally');
+    isBattleSynced &&
+    !contextLost &&
+    !isAnimating &&
+    battle.phase === 'player_input' &&
+    Boolean(activeUnit && activeUnit.side === 'ally');
   const isActorSilenced = Boolean(
     activeUnit?.statuses.some((s) => s.type === 'silence' && s.remainingTurns > 0),
   );
@@ -200,55 +225,57 @@ export function BattleView() {
 
   return (
     <div className="app-full-h flex flex-col overflow-hidden bg-[#131822] text-[#f8f4ec] safe-top safe-bottom">
-      {/* 顶部高清战况控制条 */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2c3547] bg-[#161d2b] px-3 py-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-title truncate text-base text-[#fdf6e3]">
-              {battle.stageName}
-            </span>
-            <span className="rounded bg-[#c68b2c]/25 px-2 py-0.5 text-xs font-bold text-[#f4d58d] tabular-nums">
-              第 {battle.round} 回合
-            </span>
-          </div>
+      {/* 顶部高清战况控制条（窄屏防换行优化：回合标签永不换行，战报/撤退在手机端收为紧凑图标） */}
+      <header className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2c3547] bg-[#161d2b] px-2.5 py-2 sm:px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="font-title min-w-0 truncate text-sm text-[#fdf6e3] sm:text-base">
+            {battle.stageName}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded bg-[#c68b2c]/25 px-1.5 py-0.5 text-[11px] font-bold text-[#f4d58d] tabular-nums sm:text-xs">
+            第{battle.round}回合
+          </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={toggleAutoBattle}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold active:scale-95 ${
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs font-bold active:scale-95 ${
               autoBattle
                 ? 'border-emerald-400 bg-emerald-700 text-white shadow-sm'
                 : 'border-[#3a455c] bg-[#212a3d] text-[#cbd5e1]'
             }`}
           >
-            <Bot className="h-3.5 w-3.5" />
-            {autoBattle ? '自动中' : '自动'}
+            <Bot className="h-3.5 w-3.5 shrink-0" />
+            <span>{autoBattle ? '自动中' : '自动'}</span>
           </button>
           <button
             type="button"
             onClick={toggleBattleSpeed}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#3a455c] bg-[#212a3d] px-2.5 py-1.5 text-xs font-bold text-[#f4d58d] active:scale-95 tabular-nums"
+            className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1.5 text-xs font-bold text-[#f4d58d] active:scale-95 tabular-nums"
           >
-            <FastForward className="h-3.5 w-3.5" />
+            <FastForward className="h-3.5 w-3.5 shrink-0" />
             {battleSpeed}x
           </button>
           <button
             type="button"
+            title="战报记录"
+            aria-label="战报记录"
             onClick={() => setShowLogs((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#3a455c] bg-[#212a3d] px-2.5 py-1.5 text-xs font-bold text-[#e2e8f0] active:scale-95"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1.5 text-xs font-bold text-[#e2e8f0] active:scale-95"
           >
-            <ScrollText className="h-3.5 w-3.5" />
-            战报
+            <ScrollText className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">战报</span>
           </button>
           <button
             type="button"
+            title="撤退回城"
+            aria-label="撤退回城"
             onClick={closeBattleAndReturnTown}
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2.5 py-1.5 text-xs font-bold text-rose-200 active:scale-95"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-1.5 text-xs font-bold text-rose-200 active:scale-95"
           >
-            <Flag className="h-3.5 w-3.5" />
-            撤退
+            <Flag className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">撤退</span>
           </button>
         </div>
       </header>
@@ -261,11 +288,11 @@ export function BattleView() {
         </div>
       )}
 
-      {/* 中央 Phaser 3 WebGL Q 版战场舞台 */}
-      <div className="relative flex-1 min-h-[210px] w-full overflow-hidden">
+      {/* 中央 Phaser 3 WebGL Q 版战场舞台（修复 #9：短视口横屏下允许画布收窄至 110px，保障底部技能区完整可见） */}
+      <div className="relative flex-1 min-h-[110px] w-full overflow-hidden">
         <div ref={canvasHostRef} className="phaser-stage h-full w-full" />
 
-        {!stageReady && !contextLost && (
+        {!isBattleSynced && !contextLost && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#131b2b]/85 text-sm font-bold text-[#f4d58d]">
             正在列阵开战…
           </div>
@@ -278,8 +305,13 @@ export function BattleView() {
             </p>
             <button
               type="button"
-              onClick={retryCurrentStage}
-              className="rounded-xl bg-[#b8332a] px-4 py-2 text-sm font-bold text-white"
+              onClick={() => {
+                // 修复 #8：真正重建 Phaser 实例并重新同步，确保遮罩彻底消失且画布恢复
+                setContextLost(false);
+                retryCurrentStage();
+                setMountVersion((v) => v + 1);
+              }}
+              className="rounded-xl bg-[#b8332a] px-4 py-2 text-sm font-bold text-white active:scale-95"
             >
               重新载入本场战斗
             </button>
@@ -317,8 +349,8 @@ export function BattleView() {
         )}
       </div>
 
-      {/* 底部高清移动端策略操作 HUD */}
-      <section className="shrink-0 border-t-2 border-[#c68b2c]/50 bg-[#18202f] px-3 pb-3 pt-2.5">
+      {/* 底部高清移动端策略操作 HUD（修复 #9：短高度横屏下支持区域内优雅滚动，保证所有技能按钮可见可点） */}
+      <section className="max-h-[58vh] shrink-0 overflow-y-auto border-t-2 border-[#c68b2c]/50 bg-[#18202f] px-3 pb-2.5 pt-2">
         <div className="mx-auto max-w-4xl space-y-2">
           {/* 当前行动角色 + 目标点选胶囊栏 */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2f3b52] bg-[#121826] px-2.5 py-2">

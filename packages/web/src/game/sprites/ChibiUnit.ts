@@ -324,6 +324,24 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     });
   }
 
+  /** 修复 #11：销毁角色时停止并移除全部循环 Tween，防止连续爬塔累积残留补间 */
+  public override destroy(fromScene?: boolean): void {
+    if (this.breatheTween) {
+      this.breatheTween.stop();
+      this.breatheTween.remove();
+      this.breatheTween = undefined;
+    }
+    if (this.chargeTween) {
+      this.chargeTween.stop();
+      this.chargeTween.remove();
+      this.chargeTween = undefined;
+    }
+    if (this.scene?.tweens) {
+      this.scene.tweens.killTweensOf([this, this.sprite, this.chargeAura]);
+    }
+    super.destroy(fromScene);
+  }
+
   /** 招降成功化作金光归顺我方阵营 */
   public playCaptured(destX: number, destY: number, speedMultiplier: number): Promise<void> {
     return new Promise((resolve) => {

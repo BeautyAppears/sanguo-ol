@@ -265,7 +265,52 @@ export const SKILLS: Record<string, SkillDef> = {
       { status: 'silence', duration: 1, chance: 0.4 },
     ],
     vfx: 'boss_inferno',
-    description: '【许昌 BOSS 蓄力大招·法术】引动玄女玉符星辰坠落，快用沉默/眩晕/画地成牢打断！',
+    description: '【BOSS 蓄力大招·法术】引动星辰坠落焚烧全队，快用沉默/眩晕/画地成牢打断！',
+  },
+
+  boss_qi_xing_qi_men: {
+    id: 'boss_qi_xing_qi_men',
+    name: '七星奇门阵',
+    kind: 'magic',
+    faction: 'wei',
+    mpCost: 0,
+    cooldown: 0,
+    targetType: 'all_enemies',
+    power: 2.35,
+    effects: [
+      { status: 'burn', duration: 2, chance: 0.9, valueScale: 0.6 },
+      { status: 'silence', duration: 1, chance: 0.4 },
+    ],
+    vfx: 'boss_inferno',
+    description: '【许昌 BOSS 蓄力大招·法术】展开奇门星阵灼烧并干扰全队，需以沉默、眩晕或画地成牢打断！',
+  },
+
+  boss_wei_wu_po_jun: {
+    id: 'boss_wei_wu_po_jun',
+    name: '魏武破军斩',
+    kind: 'physical',
+    faction: 'wei',
+    mpCost: 0,
+    cooldown: 0,
+    targetType: 'all_enemies',
+    power: 2.25,
+    effects: [{ status: 'defenseDown', duration: 2, chance: 0.8 }],
+    vfx: 'boss_cleave',
+    description: '【许昌 BOSS 蓄力大招·物理】凝聚杀意横扫全队并破防，需以眩晕或画地成牢打断！',
+  },
+
+  boss_chi_tu_fen_tian: {
+    id: 'boss_chi_tu_fen_tian',
+    name: '赤兔焚天势',
+    kind: 'magic',
+    faction: 'qun',
+    mpCost: 0,
+    cooldown: 0,
+    targetType: 'all_enemies',
+    power: 2.1,
+    effects: [{ status: 'burn', duration: 2, chance: 1.0, valueScale: 0.58 }],
+    vfx: 'boss_inferno',
+    description: '【虎牢关 BOSS 蓄力大招·法术】赤兔烈焰席卷全队，需以沉默、眩晕或画地成牢打断！',
   },
 };
 

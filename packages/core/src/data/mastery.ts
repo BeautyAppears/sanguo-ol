@@ -117,7 +117,7 @@ export function getEffectiveSkillDef(skillId: string, tier: SkillMasteryTier = 1
       : undefined,
   };
 
-  // === 招牌技能境界质变规则 ===
+  // === 招牌技能境界质变规则与动态描述同步 ===
   if (skillId === 'she_ming_yi_ji') {
     const bossPctTable: Record<SkillMasteryTier, number> = { 1: 0.14, 2: 0.155, 3: 0.165, 4: 0.18 };
     const normalPctTable: Record<SkillMasteryTier, number> = { 1: 0.3, 2: 0.33, 3: 0.36, 4: 0.4 };
@@ -125,15 +125,20 @@ export function getEffectiveSkillDef(skillId: string, tier: SkillMasteryTier = 1
     effective.bossMaxHpPercent = bossPctTable[tier];
     effective.targetMaxHpPercent = normalPctTable[tier];
     effective.selfMaxHpCostPercent = selfCostTable[tier];
-  }
-
-  if (skillId === 'huo_shao_liao_yuan' && tier >= 4 && effective.effects) {
-    effective.effects = effective.effects.map((e) =>
-      e.status === 'burn' ? { ...e, duration: 3 } : e,
-    );
-  }
-
-  if (skillId === 'hua_di_cheng_lao') {
+    const selfPct = Math.round(effective.selfMaxHpCostPercent * 100);
+    const normPct = Math.round(effective.targetMaxHpPercent * 100);
+    const bossPct = Math.round(effective.bossMaxHpPercent * 1000) / 10;
+    effective.description = `消耗自身 ${selfPct}% 最大生命（至少保留 1 点），按目标最大生命造成重创（普通 ${normPct}% / BOSS ${bossPct}%），配合回血奇效！`;
+  } else if (skillId === 'huo_shao_liao_yuan') {
+    if (tier >= 4 && effective.effects) {
+      effective.effects = effective.effects.map((e) =>
+        e.status === 'burn' ? { ...e, duration: 3 } : e,
+      );
+      effective.description = `江东火计席卷敌方全体（威力 ${Math.round(meta.powerMul * 100)}%），并附加 3 回合高额【灼烧】持续扣血！`;
+    } else {
+      effective.description = `江东火计席卷敌方全体（威力 ${Math.round(meta.powerMul * 100)}%），并高概率附加 2 回合【灼烧】持续扣血。`;
+    }
+  } else if (skillId === 'hua_di_cheng_lao') {
     if (tier >= 3 && effective.cooldown > 1) {
       effective.cooldown -= 1;
     }
@@ -142,24 +147,32 @@ export function getEffectiveSkillDef(skillId: string, tier: SkillMasteryTier = 1
         e.status === 'defenseDown' ? { ...e, duration: 3 } : e,
       );
       effective.bonusMpRestore = 12;
+      effective.description =
+        '布下玄阵禁锢目标 1 回合并附加 3 回合【破防】，施放后回复 12 点真气，可强行打断 BOSS 任意蓄力大招！';
+    } else {
+      effective.description = `布下玄阵禁锢目标 1 回合并附加 2 回合【破防】（威力 ${Math.round(meta.powerMul * 100)}%），可强行打断 BOSS 任意蓄力大招。`;
     }
-  }
-
-  if (
-    (skillId === 'feng_yan_chen_mo' ||
-      skillId === 'zhen_tian_xuan_yun' ||
-      skillId === 'xian_zhen_tie_bi') &&
-    tier >= 4 &&
-    effective.cooldown > 1
+  } else if (
+    skillId === 'feng_yan_chen_mo' ||
+    skillId === 'zhen_tian_xuan_yun' ||
+    skillId === 'xian_zhen_tie_bi'
   ) {
-    effective.cooldown -= 1;
-  }
-
-  if ((skillId === 'hui_chun_shu' || skillId === 'qing_nang_ji_shi') && tier >= 4) {
-    effective.effects = [
-      ...(effective.effects ?? []),
-      { status: 'shield', duration: 2, chance: 1.0, valueScale: 0.9 },
-    ];
+    if (tier >= 4 && effective.cooldown > 1) {
+      effective.cooldown -= 1;
+    }
+    effective.description = `${base.description}（${meta.name}：威力 ${Math.round(meta.powerMul * 100)}%，命中 +${Math.round(meta.effectChanceBonus * 100)}%）`;
+  } else if (skillId === 'hui_chun_shu' || skillId === 'qing_nang_ji_shi') {
+    if (tier >= 4) {
+      effective.effects = [
+        ...(effective.effects ?? []),
+        { status: 'shield', duration: 2, chance: 1.0, valueScale: 0.9 },
+      ];
+      effective.description = `${base.description}（化境：治疗量 ${Math.round(meta.powerMul * 100)}%，并额外附加 2 回合【护盾】！）`;
+    } else {
+      effective.description = `${base.description}（${meta.name}：治疗量 ${Math.round(meta.powerMul * 100)}%）`;
+    }
+  } else {
+    effective.description = `${base.description}（${meta.name}：威力 ${Math.round(meta.powerMul * 100)}%）`;
   }
 
   return effective;

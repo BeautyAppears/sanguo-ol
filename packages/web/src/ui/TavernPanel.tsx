@@ -120,6 +120,7 @@ export function TavernPanel() {
     setModalUid(uid);
     setTrainTab(initialTab);
     setSlotFilter('all');
+    setPendingBookId(null);
   };
 
   const stepModalUnit = (delta: number) => {
@@ -127,6 +128,8 @@ export function TavernPanel() {
     const nextIdx = (modalIndex + delta + sortedRoster.length) % sortedRoster.length;
     setModalUid(sortedRoster[nextIdx].uid);
     setSlotFilter('all');
+    // 修复 #13：切换角色时清除前一位角色的待替换技能书状态
+    setPendingBookId(null);
   };
 
   return (
@@ -553,7 +556,7 @@ export function TavernPanel() {
                     <div className="flex items-center gap-2">
                       <QualityBadge quality={modalUnit.quality} />
                       <span className="text-xs font-bold text-[#5c4f41] tabular-nums">
-                        {Math.round(modalQualityMeta.statMultiplier * 100)}%
+                        攻防血气 {Math.round(modalQualityMeta.statMultiplier * 100)}%
                       </span>
                       {nextQualityMeta && (
                         <>
@@ -633,7 +636,7 @@ export function TavernPanel() {
                     </>
                   ) : (
                     <div className="rounded-xl bg-amber-50 p-4 text-center text-sm font-bold text-amber-900">
-                      ★ 【{modalUnit.name}】已登临绝世【神品】，全属性 162% + 无双被动 + 4 主动绝技槽全面觉醒！
+                      ★ 【{modalUnit.name}】已登临绝世【神品】，攻防血气 162%（速度平衡增幅）+ 无双被动 + 4 主动绝技槽全面觉醒！
                     </div>
                   )}
                   </div>
@@ -762,7 +765,7 @@ export function TavernPanel() {
                                         }
                                         className="rounded-lg border border-[#c68b2c] bg-[#fdf4df] px-2.5 py-1.5 text-xs font-bold text-[#783f04] active:scale-95 disabled:opacity-40"
                                       >
-                                        研读残页 +25熟练（余{ownedPages}）
+                                        研读残页 +{Math.min(25, meta.nextProficiency - rec.proficiency)}熟练（余{ownedPages}）
                                       </button>
                                       {matchingBook && (
                                         <button
@@ -772,7 +775,7 @@ export function TavernPanel() {
                                           }
                                           className="rounded-lg bg-[#2a6f4e] px-2.5 py-1.5 text-xs font-bold text-white active:scale-95"
                                         >
-                                          用同名秘卷 +90熟练
+                                          用同名秘卷 +{Math.min(90, meta.nextProficiency - rec.proficiency)}熟练
                                         </button>
                                       )}
                                     </>
@@ -845,7 +848,7 @@ export function TavernPanel() {
                                 </button>
                               </div>
 
-                              {isReplacingThis && (
+                              {slotsFull && isReplacingThis && (
                                 <div className="mt-2 border-t border-[#e7d4b1] pt-2">
                                   <p className="mb-1.5 text-[11px] font-bold text-[#8c5a2b]">
                                     槽位已满（神品可解锁第 4 槽），请选择要替换的旧绝技：

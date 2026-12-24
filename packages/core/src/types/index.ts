@@ -128,6 +128,8 @@ export interface StatusEffect {
   /** 灼烧每回合伤害 / 护盾吸收值 */
   value?: number;
   sourceId?: string;
+  /** 本回合行动新施加给自身的增益，行动结束时不立即扣减首回合持续时间 */
+  freshThisTurn?: boolean;
 }
 
 export interface SkillEffectConfig {
@@ -628,4 +630,6 @@ export interface GameState {
   marketRefreshCount: number;
   /** 当前随机刷出的云游奇遇商人（为 null 表示暂未偶遇） */
   wanderingMerchant?: WanderingMerchantState | null;
+  /** 尚未完成抉择/阅读的待处理首通剧情 ID（持久化防刷新丢失分支奖励） */
+  pendingStoryId?: string | null;
 }

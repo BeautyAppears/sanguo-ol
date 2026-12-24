@@ -94,7 +94,11 @@ export function RegionShopSection() {
               const item = ITEMS[offer.itemId];
               if (!item) return null;
               const qStyle = QUALITY_STYLE[item.quality ?? 'common'];
-              const discountPct = Math.round((offer.unitPrice / offer.originalUnitPrice) * 10);
+              // 修复 #24：精确展示一位小数折数（如 7.5折 / 7.8折 / 7折），与实际标价扣款 100% 一致
+              const exactDiscount = Math.round((offer.unitPrice / offer.originalUnitPrice) * 100) / 10;
+              const discountLabel = Number.isInteger(exactDiscount)
+                ? `${exactDiscount}折`
+                : `${exactDiscount.toFixed(1)}折`;
               return (
                 <div
                   key={offer.offerId}
@@ -103,7 +107,7 @@ export function RegionShopSection() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="rounded bg-rose-600 px-1 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
-                        {discountPct}折
+                        {discountLabel}
                       </span>
                       <span className={`truncate text-xs font-extrabold ${qStyle.textCls}`}>
                         {item.name}

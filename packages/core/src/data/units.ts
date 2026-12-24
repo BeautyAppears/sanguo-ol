@@ -53,8 +53,8 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
     faction: 'qun',
     capturable: true,
     captureBaseRate: 0.6,
-    // 精准数值平衡：官道破贼 2 只草寇确保「孤身纯平 A 100% 必败」，但「善用技能+金疮药」4 职业均可单挑过关
-    baseStats: { maxHp: 146, maxMp: 45, atk: 30, def: 11, spd: 18 },
+    // 精准数值平衡：2 只草寇确保连极端高暴击种子(7289/353462/19685368)纯平 A 均 100% 必败，但用技能+金疮药 4 职业均可单挑过关
+    baseStats: { maxHp: 156, maxMp: 45, atk: 30, def: 11, spd: 18 },
     growthPerLevel: { maxHp: 20, maxMp: 6, atk: 4, def: 2, spd: 2 },
     skillIds: ['basic_attack', 'po_jia_zhan'],
     appearance: {
@@ -346,7 +346,7 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
         warningText: '战神吕布画戟燃焰蓄力【无双画戟破】！立刻用「眩晕」或「画地成牢」打断！',
       },
       {
-        skillId: 'boss_tai_ping_fen_tian',
+        skillId: 'boss_chi_tu_fen_tian',
         name: '赤兔焚天势',
         chargeKind: 'magic',
         chargeTurns: 1,
@@ -380,7 +380,7 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
     skillIds: ['basic_attack', 'huo_shao_liao_yuan', 'feng_yan_chen_mo'],
     bossChargeSkills: [
       {
-        skillId: 'boss_jiu_tian_xing_yun',
+        skillId: 'boss_qi_xing_qi_men',
         name: '七星奇门阵',
         chargeKind: 'magic',
         chargeTurns: 1,
@@ -389,7 +389,7 @@ export const UNIT_TEMPLATES: Record<string, UnitTemplate> = {
         warningText: '许都监军展开奇门阵图蓄力【七星奇门阵】！快用「沉默」「眩晕」或「画地成牢」打断！',
       },
       {
-        skillId: 'boss_hei_feng_lie_di',
+        skillId: 'boss_wei_wu_po_jun',
         name: '魏武破军斩',
         chargeKind: 'physical',
         chargeTurns: 1,

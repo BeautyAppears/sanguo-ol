@@ -172,7 +172,18 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     marketListings: generateMarketListings(getItemPriceMap(), 0, true),
     marketRefreshCount: 0,
     wanderingMerchant: null,
+    pendingStoryId: null,
   };
+}
+
+/** 清除已阅读/抉择完成的待处理剧情标记 */
+export function clearPendingStory(prev: GameState, storyId?: string): GameState {
+  const state = deepClone(prev);
+  if (!storyId || state.pendingStoryId === storyId) {
+    state.pendingStoryId = null;
+    state.updatedAt = Date.now();
+  }
+  return state;
 }
 
 /** 完成序章《乱世初启》：玩家孤身启程（不再强制白送双盗贼，保留新手村隐藏奇遇的感动） */
@@ -289,6 +300,9 @@ export function applyStoryChoice(
   if (option.rewardTitle && !state.titles.includes(option.rewardTitle)) {
     state.titles.push(option.rewardTitle);
   }
+  if (state.pendingStoryId === sceneId) {
+    state.pendingStoryId = null;
+  }
   state.updatedAt = Date.now();
   return {
     state,
@@ -341,7 +355,7 @@ export function togglePartyMember(prev: GameState, uid: string): { state: GameSt
   return { state, message: `已编入【${unit.name}】随行出战！` };
 }
 
-/** 在驿馆为角色穿戴五槽位装备（武器/头饰/衣服/护腕/鞋子），原装备自动退回背包 */
+/** 在驿馆为角色穿戴五槽位装备（武器/头饰/衣服/护腕/鞋子），原装备自动退回背包且保证件数严格守恒 */
 export function equipItemOnUnit(
   prev: GameState,
   uid: string,
@@ -351,8 +365,8 @@ export function equipItemOnUnit(
   const unit = state.roster.find((u) => u.uid === uid);
   if (!unit) return { state, message: '未找到目标角色' };
 
-  const count = state.inventory[itemId] ?? 0;
-  if (count <= 0) return { state, message: '背包中暂无该装备' };
+  const ownedBefore = state.inventory[itemId] ?? 0;
+  if (ownedBefore <= 0) return { state, message: '背包中暂无该装备' };
 
   const item = getItemDef(itemId);
   const slot = item.equipSlot;
@@ -362,23 +376,32 @@ export function equipItemOnUnit(
 
   unit.equipment = unit.equipment ?? {};
   const previousEq = unit.equipment[slot];
+
+  // 修复 #1：重复穿戴同款装备直接保持原状，绝不覆盖吞件
+  if (previousEq === itemId) {
+    return { state, message: `【${unit.name}】已穿戴【${item.name}】，无需重复穿戴。` };
+  }
+
+  // 先扣本次穿戴的新装备，再退还不同 ID 的旧装备，保证库存与身上件数严格守恒
+  const nextCount = ownedBefore - 1;
+  if (nextCount <= 0) {
+    delete state.inventory[itemId];
+  } else {
+    state.inventory[itemId] = nextCount;
+  }
+
   if (previousEq) {
     state.inventory[previousEq] = (state.inventory[previousEq] ?? 0) + 1;
   }
 
   unit.equipment[slot] = itemId;
-  // 保持旧字段同步，便于兼容旧逻辑与导出检查
   if (slot === 'weapon') unit.weaponId = itemId;
   if (slot === 'armor') unit.armorId = itemId;
 
-  state.inventory[itemId] = count - 1;
-  if (state.inventory[itemId] <= 0) {
-    delete state.inventory[itemId];
-  }
-
+  // 穿戴仅同步上限钳制，不凭空通过反复穿脱回血回气（驿馆自带免费休整）
   const stats = computeRosterUnitStats(unit);
-  unit.hp = Math.min(stats.maxHp, unit.hp + (item.statBonus?.maxHp ?? 0));
-  unit.mp = Math.min(stats.maxMp, unit.mp + (item.statBonus?.maxMp ?? 0));
+  unit.hp = Math.min(unit.hp, stats.maxHp);
+  unit.mp = Math.min(unit.mp, stats.maxMp);
   state.updatedAt = Date.now();
   return { state, message: `【${unit.name}】已装备【${item.name}】！` };
 }
@@ -470,7 +493,7 @@ export function refineUnitQuality(
       state,
       ok: true,
       upgraded: true,
-      message: `★ 洗髓成功！【${unit.name}】蜕变为【${nextMeta.name}】（全局属性倍率 ${Math.round(nextMeta.statMultiplier * 100)}%）！`,
+      message: `★ 洗髓成功！【${unit.name}】蜕变为【${nextMeta.name}】（攻防血气 ${Math.round(nextMeta.statMultiplier * 100)}%，速度同步提升）！`,
     };
   }
 
@@ -528,8 +551,11 @@ export function learnSkillBook(
     unit.skillIds.push(item.teachesSkillId);
   }
 
+  // 保留该技能曾修习过的历史境界与熟练度，仅在从未练过时初始化为入门 0
   unit.skillMastery = unit.skillMastery ?? {};
-  unit.skillMastery[item.teachesSkillId] = { tier: 1, proficiency: 0 };
+  if (!unit.skillMastery[item.teachesSkillId]) {
+    unit.skillMastery[item.teachesSkillId] = { tier: 1, proficiency: 0 };
+  }
   state.inventory[itemId] = count - 1;
   if (state.inventory[itemId] <= 0) {
     delete state.inventory[itemId];
@@ -751,6 +777,10 @@ export function applyBattleVictory(
   const firstClear = !state.clearedStageIds.includes(stageId);
   if (firstClear) {
     state.clearedStageIds.push(stageId);
+    // 修复 #5：首通剧情与通关进度一并持久化，防止结算/对话中途刷新永久丢失分支奖励
+    if (stage.postStoryId) {
+      state.pendingStoryId = stage.postStoryId;
+    }
   }
   if (stageId === 'ch1_stage4_boss') {
     state.flags.chapterOneCleared = true;

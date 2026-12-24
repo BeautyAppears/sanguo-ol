@@ -42,10 +42,15 @@ export class BootScene extends Phaser.Scene {
       .rectangle(w / 2 - barW / 2, h / 2 + 16, 4, 8, 0xc68b2c, 1)
       .setOrigin(0, 0.5);
 
-    this.load.on('progress', (val: number) => {
-      barFill.width = Math.max(4, barW * val);
-      statusText.setText(`正在调遣武将立绘 ${Math.round(val * 100)}%`);
-    });
+    const onProgress = (val: number) => {
+      if (barFill.active) {
+        barFill.width = Math.max(4, barW * val);
+      }
+      if (statusText.active) {
+        statusText.setText(`正在调遣武将立绘 ${Math.round(val * 100)}%`);
+      }
+    };
+    this.load.on('progress', onProgress);
 
     // 加载出错时不中断流程，交由 create() 的 fallback 兜底
     this.load.on('loaderror', (file: Phaser.Loader.File) => {
@@ -64,9 +69,10 @@ export class BootScene extends Phaser.Scene {
     }
 
     this.load.once(Phaser.Loader.Events.COMPLETE, () => {
-      statusText.destroy();
-      barBg.destroy();
-      barFill.destroy();
+      this.load.off('progress', onProgress);
+      if (statusText.active) statusText.destroy();
+      if (barBg.active) barBg.destroy();
+      if (barFill.active) barFill.destroy();
     });
   }
 

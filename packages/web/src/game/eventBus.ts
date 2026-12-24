@@ -13,6 +13,8 @@ type EventMap = {
   'battle:selectTarget': string | null;
   'phaser:unitClicked': string;
   'phaser:ready': void;
+  /** 本场指定 battleId 的所有角色立绘与舞台单位已就绪，可安全接收指令与调度首回合 */
+  'phaser:battleSynced': string;
 };
 
 type Listener<T> = (payload: T) => void;
@@ -33,12 +35,27 @@ class TypedBattleBus {
     };
   }
 
-  emit<K extends keyof EventMap>(event: K, payload: EventMap[K]): void {
+  /** 发送事件并返回实际投递的监听器数量，供调用方做零接收者兜底 */
+  emit<K extends keyof EventMap>(event: K, payload: EventMap[K]): number {
     const set = this.listeners.get(event);
-    if (!set) return;
-    for (const fn of set) {
-      fn(payload);
+    if (!set || set.size === 0) return 0;
+    let delivered = 0;
+    for (const fn of [...set]) {
+      try {
+        fn(payload);
+        delivered += 1;
+      } catch (err) {
+        console.warn(`[battleBus] 事件 ${String(event)} 监听器异常:`, err);
+      }
     }
+    return delivered;
+  }
+
+  /** 在 Phaser 实例销毁时主动清空场景侧订阅，彻底消除僵尸监听 */
+  clearSceneListeners(): void {
+    this.listeners.delete('battle:sync');
+    this.listeners.delete('battle:playBatch');
+    this.listeners.delete('battle:selectTarget');
   }
 }
 

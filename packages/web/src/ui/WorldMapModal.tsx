@@ -128,9 +128,11 @@ export function WorldMapModal({ open, onClose, onOpenShopAfterTravel }: WorldMap
               const isHere = gameState.currentRegionId === region.id;
               const isFocused = focusId === region.id;
               const hasMerchant = Boolean(wm && wm.regionId === region.id);
-              const readyQuests = getSideQuestsByRegion(region.id).filter(
-                (q) => getQuestProgress(gameState, q).ready,
-              ).length;
+              const readyQuests = unlocked
+                ? getSideQuestsByRegion(region.id).filter(
+                    (q) => getQuestProgress(gameState, q).ready,
+                  ).length
+                : 0;
 
               return (
                 <button
