@@ -70,6 +70,7 @@ import { battleBus } from '../game/eventBus.js';
 
 export type MainScreen = 'title' | 'town' | 'battle';
 export type TownTab = 'home' | 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
+export type StageSubTab = 'main' | 'quests' | 'shop';
 export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds' | 'gm' | 'gacha';
 export type BattleSpeed = 1 | 2 | 3 | 5;
 export type SaveHealthStatus = 'saved' | 'failed' | 'conflict';
@@ -120,6 +121,7 @@ export interface BattleSummaryModal {
 interface GameStore {
   screen: MainScreen;
   townTab: TownTab;
+  stageSubTab: StageSubTab;
   townSubPage: TownSubPage;
   trainUnitUid: string | null;
   gameState: GameState | null;
@@ -164,6 +166,7 @@ interface GameStore {
   returnToTitle: () => void;
 
   setTownTab: (tab: TownTab) => void;
+  setStageSubTab: (subTab: StageSubTab) => void;
   openSubPage: (subPage: TownSubPage, trainUnitUid?: string | null) => void;
   closeSubPage: () => void;
   openStory: (storyId: string) => void;
@@ -497,6 +500,7 @@ export const useGameStore = create<GameStore>((set, get) => {
   return {
     screen: 'title',
     townTab: 'home',
+    stageSubTab: 'main',
     townSubPage: 'none',
     trainUnitUid: null,
     gameState: null,
@@ -675,7 +679,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       void get().refreshSlots();
     },
 
-    setTownTab: (tab) => set({ townTab: tab, townSubPage: 'none' }),
+    setTownTab: (tab) =>
+      set((s) => ({
+        townTab: tab,
+        townSubPage: 'none',
+        stageSubTab: tab === 'stages' ? 'main' : s.stageSubTab,
+      })),
+
+    setStageSubTab: (subTab) => set({ stageSubTab: subTab }),
 
     openSubPage: (subPage, trainUnitUid) =>
       set((s) => ({

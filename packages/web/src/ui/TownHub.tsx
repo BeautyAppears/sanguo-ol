@@ -39,6 +39,7 @@ export function TownHub() {
     townTab,
     townSubPage,
     setTownTab,
+    setStageSubTab,
     openSubPage,
     closeSubPage,
     returnToTitle,
@@ -239,6 +240,7 @@ export function TownHub() {
           onOpenShopAfterTravel={() => {
             closeSubPage();
             setTownTab('stages');
+            setStageSubTab('shop');
           }}
         />
       )}

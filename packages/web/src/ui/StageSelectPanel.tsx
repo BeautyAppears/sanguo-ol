@@ -35,8 +35,6 @@ import { FactionBadge } from '../components/FactionBadge.js';
 import { useGameStore } from '../stores/useGameStore.js';
 import { RegionShopSection } from './RegionShopSection.js';
 
-type RegionSubTab = 'main' | 'quests' | 'shop';
-
 /** 计算当前城池最应该优先推进的主线关卡（已解锁且未通关的第一关，全通则取本城压轴关） */
 function pickLatestStageId(state: GameState, stages: StageDef[]): string {
   const nextTarget = stages.find(
@@ -48,13 +46,14 @@ function pickLatestStageId(state: GameState, stages: StageDef[]): string {
 export function StageSelectPanel() {
   const {
     gameState,
+    stageSubTab: subTab,
+    setStageSubTab: setSubTab,
     startStageBattle,
     doClaimSideQuest,
     doSwitchRegion,
     doRestAtTavern,
     openSubPage,
   } = useGameStore();
-  const [subTab, setSubTab] = useState<RegionSubTab>('main');
 
   const activeRegionId = gameState?.currentRegionId ?? 'heifeng';
   const regionStages = useMemo(() => getStagesByRegion(activeRegionId), [activeRegionId]);

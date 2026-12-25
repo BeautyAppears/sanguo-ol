@@ -245,30 +245,30 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center justify-center gap-1 rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-3.5 py-2 text-sm font-bold text-[#3d3227] active:scale-95"
+              className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-3 py-2 text-xs font-bold text-[#3d3227] active:scale-95 sm:px-3.5 sm:text-sm"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4 shrink-0" />
               返回
             </button>
             {wmAtFocus && focusedUnlocked && (
               <button
                 type="button"
                 onClick={() => handleTravel(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 px-3 py-2 text-sm font-bold text-white shadow active:scale-95"
+                className="inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-amber-600 px-2.5 py-2 text-xs font-extrabold text-white shadow active:scale-95 sm:text-sm"
               >
-                <Store className="h-4 w-4" />
-                直奔游商扫货
+                <Store className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                游商扫货
               </button>
             )}
             <button
               type="button"
               disabled={!focusedUnlocked}
               onClick={() => handleTravel(false)}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold shadow active:scale-95 ${
+              className={`inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-extrabold shadow active:scale-95 sm:text-sm ${
                 focusedUnlocked
                   ? 'bg-[#b8332a] text-white'
                   : 'cursor-not-allowed bg-[#c8beae] text-[#6d6256]'
@@ -276,12 +276,12 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
             >
               {focusedUnlocked ? (
                 <>
-                  <MapPin className="h-4 w-4" />
+                  <MapPin className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                   {gameState.currentRegionId === focusedRegion.id ? '留在本城' : '快马前往'}
                 </>
               ) : (
                 <>
-                  <Lock className="h-4 w-4" />
+                  <Lock className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                   尚未解锁
                 </>
               )}

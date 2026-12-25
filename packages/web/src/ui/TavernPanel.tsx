@@ -34,6 +34,15 @@ type FactionFilter = 'all' | Faction;
 
 const FACTION_ORDER: Faction[] = ['wei', 'shu', 'wu', 'qun'];
 
+/** 提取出战 4 格站位条专用的无截断短名（如「绿林飞贼·疾风」→「疾风」，「赵云·常山虎将」→「赵云」） */
+function formatSlotShortName(name: string): string {
+  const idx = name.indexOf('·');
+  if (idx < 0) return name;
+  const left = name.slice(0, idx);
+  const right = name.slice(idx + 1);
+  return left.length <= 3 ? left : right;
+}
+
 interface DragSlotState {
   fromIdx: number;
   startX: number;
@@ -64,7 +73,6 @@ export function TavernPanel() {
 
   if (!gameState) return null;
 
-  const ownedPills = gameState.inventory.xi_sui_dan ?? 0;
   const partyInjured = hasCriticallyInjuredParty(gameState);
 
   const partyUnits = gameState.partyIds
@@ -227,9 +235,8 @@ export function TavernPanel() {
           >
             {partyInjured ? '全队重伤 · 请先休整' : '江湖驿馆'}
           </h2>
-          <p className="truncate text-[11px] text-[#5c4f41] tabular-nums">
-            出战 {gameState.partyIds.length}/{MAX_PARTY_SIZE} · 名册 {gameState.roster.length} · 洗髓丹{' '}
-            {ownedPills}
+          <p className="text-[11px] text-[#5c4f41] tabular-nums">
+            出战 {gameState.partyIds.length}/{MAX_PARTY_SIZE} · 名册 {gameState.roster.length} 人
           </p>
         </div>
 
@@ -357,8 +364,8 @@ export function TavernPanel() {
                   <ChibiAvatar appearance={unit.appearance} size={34} />
                 </div>
 
-                <span className="w-full truncate text-[10px] font-extrabold text-[#1e1915]">
-                  {isDropTarget ? '松手换位' : unit.name}
+                <span className="w-full truncate text-[11px] font-extrabold text-[#1e1915]">
+                  {isDropTarget ? '松手换位' : formatSlotShortName(unit.name)}
                 </span>
               </div>
             );
@@ -642,7 +649,7 @@ export function TavernPanel() {
         >
           <ChibiAvatar appearance={draggedUnit.appearance} size={38} />
           <span className="mt-0.5 w-full truncate text-[10px] font-extrabold text-[#1e1915]">
-            {draggedUnit.name}
+            {formatSlotShortName(draggedUnit.name)}
           </span>
         </div>
       )}
