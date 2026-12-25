@@ -112,8 +112,8 @@ export function MentorPanel() {
           </div>
         </div>
 
-        {/* 三维江湖声望与全队侠名光环进度 */}
-        <div className="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
+        {/* 三维江湖声望与全队侠名光环进度（手机竖排通栏展示，彻底杜绝省略号） */}
+        <div className="grid grid-cols-1 gap-1.5 text-xs tabular-nums sm:grid-cols-3">
           {repAura.tiers.map((t) => {
             const pct = t.nextThreshold
               ? Math.min(100, Math.round((t.value / t.nextThreshold) * 100))
@@ -127,22 +127,27 @@ export function MentorPanel() {
             return (
               <div
                 key={t.key}
-                className="rounded-xl border border-[#e3d5ba] bg-white px-2 py-1.5"
+                className="rounded-xl border border-[#e3d5ba] bg-white px-2.5 py-2"
               >
-                <div className="flex items-center justify-between gap-1 font-extrabold text-[#1e1915]">
-                  <span>
-                    {t.name}
-                    {t.tier > 0 ? `·${t.tier}阶` : ''}
-                  </span>
-                  <span className="text-[10px] text-[#7a542e]">
-                    {t.value}
-                    {t.nextThreshold ? `/${t.nextThreshold}` : '满'}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-extrabold text-[#1e1915]">
+                    <span>
+                      {t.name}
+                      {t.tier > 0 ? ` · ${t.tier}阶` : ''}
+                    </span>
+                    <span className="rounded bg-[#f4ecdb] px-1.5 py-0.5 text-[10px] font-bold text-[#7a542e]">
+                      {t.value}
+                      {t.nextThreshold ? `/${t.nextThreshold}` : '（满）'}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#2a6f4e] sm:hidden">
+                    {t.bonusText}
                   </span>
                 </div>
-                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#ece2cd]">
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#ece2cd]">
                   <div className={`h-full transition-all ${barCls}`} style={{ width: `${pct}%` }} />
                 </div>
-                <div className="mt-1 truncate text-[10px] font-bold text-[#2a6f4e]">
+                <div className="mt-1 hidden text-[11px] font-bold text-[#2a6f4e] sm:block">
                   {t.bonusText}
                 </div>
               </div>

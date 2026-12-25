@@ -61,7 +61,8 @@ import { battleBus } from '../game/eventBus.js';
 
 export type MainScreen = 'title' | 'town' | 'battle';
 export type TownTab = 'home' | 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
-export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds';
+export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds' | 'gm';
+export type BattleSpeed = 1 | 2 | 3 | 5;
 export type SaveHealthStatus = 'saved' | 'failed' | 'conflict';
 
 /** 评估单件五槽装备的综合战力分，用于「一键最优穿装」与培养红点提示 */
@@ -128,7 +129,7 @@ interface GameStore {
   /** 已完成立绘加载并同步至 Phaser 的 battleId，用于彻底杜绝慢加载与复用场景首回合竞态 */
   syncedBattleId: string | null;
   isAnimating: boolean;
-  battleSpeed: 1 | 2;
+  battleSpeed: BattleSpeed;
   autoBattle: boolean;
   /** 爬塔自动连爬开关：开启后自动战斗并在每层获胜后自动进入下一层 */
   autoTower: boolean;
@@ -195,6 +196,8 @@ interface GameStore {
   doClaimMentorLetter: (letterId: string) => void;
   doSwitchRegion: (regionId: RegionId) => void;
   doClaimSideQuest: (questId: string) => void;
+  /** GM 调试专用：直接应用自定义存档变更并自动保存提示 */
+  applyGmMutation: (mutator: (state: GameState) => GameState, notice: string) => void;
 
   // 战斗控制
   startStageBattle: (stageId: string, skipPreStory?: boolean) => void;
@@ -271,14 +274,14 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     if (battle.phase === 'enemy_turn') {
       clearPendingBattleTimers();
-      const delay = st.battleSpeed === 2 ? 90 : 180;
+      const delay = Math.max(28, Math.round(180 / st.battleSpeed));
       enemyTimerId = window.setTimeout(() => {
         enemyTimerId = null;
         get().stepEnemyTurn();
       }, delay);
     } else if (battle.phase === 'player_input' && st.autoBattle) {
       clearPendingBattleTimers();
-      const delay = st.battleSpeed === 2 ? 120 : 220;
+      const delay = Math.max(36, Math.round(220 / st.battleSpeed));
       autoTimerId = window.setTimeout(() => {
         autoTimerId = null;
         const cur = get();
@@ -354,7 +357,7 @@ export const useGameStore = create<GameStore>((set, get) => {
             battleSummary: null,
           });
           clearPendingBattleTimers();
-          const transitionMs = curState.battleSpeed === 2 ? 550 : 950;
+          const transitionMs = Math.max(180, Math.round(950 / curState.battleSpeed));
           nextTowerTimerId = window.setTimeout(() => {
             nextTowerTimerId = null;
             const latest = get();
@@ -685,7 +688,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         const started = clearPendingStory(completePrologueOnly(gameState), activeStoryId);
         set({ gameState: started, activeStoryId: null });
         persistAutoSave(started);
-        get().notify('孤身仗剑踏入乱世！先去【出征】挑战城郊「官道破贼」吧！', 'info');
+        get().startStageBattle('ch1_stage1', true);
+        get().notify('初战「官道破贼」！善用底部【绝技】与【丹药】破敌！', 'info');
         return;
       }
       if (activeStoryId === 'hidden_stranger_gift') {
@@ -1074,6 +1078,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
     },
 
+    applyGmMutation: (mutator, notice) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const next = mutator(gs);
+      next.updatedAt = Date.now();
+      set({ gameState: next });
+      persistAutoSave(next);
+      get().notify(`[GM] ${notice}`, 'success');
+    },
+
     startStageBattle: (stageId, skipPreStory = false) => {
       const gs = get().gameState;
       if (!gs) return;
@@ -1196,7 +1210,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     toggleBattleSpeed: () => {
-      set((s) => ({ battleSpeed: s.battleSpeed === 1 ? 2 : 1 }));
+      const cycle: BattleSpeed[] = [1, 2, 3, 5];
+      set((s) => {
+        const next = cycle[(cycle.indexOf(s.battleSpeed) + 1) % cycle.length];
+        return { battleSpeed: next };
+      });
     },
 
     toggleAutoBattle: () => {

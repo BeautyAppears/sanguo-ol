@@ -190,7 +190,11 @@ export function StoryModal() {
                   {choiceEpilogue}
                 </p>
                 <div className="mt-3 flex items-center justify-end text-xs font-bold text-[#f4d58d]">
-                  <span className="animate-pulse">点击屏幕任意处继续征程 ▸</span>
+                  <span className="animate-pulse">
+                    {activeStoryId === 'prologue_mentor' && !gameState?.flags.prologueCompleted
+                      ? '点击屏幕拔剑出城 · 迎战官道山贼 ▸'
+                      : '点击屏幕任意处继续征程 ▸'}
+                  </span>
                 </div>
               </>
             ) : (

@@ -329,7 +329,7 @@ export class BattleScene extends Phaser.Scene {
     label.setOrigin(0.5);
     label.setDepth(2000);
 
-    const dur = Math.max(360, Math.round(780 / speedMultiplier));
+    const dur = Math.max(200, Math.round(780 / speedMultiplier));
     this.tweens.add({
       targets: label,
       y: y - 76,
@@ -379,7 +379,7 @@ export class BattleScene extends Phaser.Scene {
           targets: container,
           y: clampedY - 12,
           alpha: 0,
-          delay: Math.max(650, Math.round(1350 / speedMultiplier)),
+          delay: Math.max(280, Math.round(1350 / speedMultiplier)),
           duration: 320,
           ease: 'Sine.easeIn',
           onComplete: () => container.destroy(),
@@ -410,7 +410,7 @@ export class BattleScene extends Phaser.Scene {
   private async playEvents(events: BattleEvent[], speedMultiplier: number): Promise<void> {
     const pause = (ms: number) =>
       new Promise<void>((resolve) => {
-        this.time.delayedCall(Math.max(40, Math.round(ms / speedMultiplier)), () => resolve());
+        this.time.delayedCall(Math.max(16, Math.round(ms / speedMultiplier)), () => resolve());
       });
 
     for (const ev of events) {

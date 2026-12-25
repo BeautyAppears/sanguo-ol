@@ -514,7 +514,14 @@ export function BattleView() {
           <button
             type="button"
             onClick={toggleBattleSpeed}
-            className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1 text-xs font-bold text-[#f4d58d] active:scale-95 tabular-nums"
+            title="切换战斗倍速（1x / 2x / 3x / 5x）"
+            className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg border px-2 py-1 text-xs font-bold active:scale-95 tabular-nums ${
+              battleSpeed >= 5
+                ? 'border-amber-300 bg-amber-600 text-white shadow-sm'
+                : battleSpeed >= 3
+                  ? 'border-amber-400/80 bg-[#3a2a12] text-[#fde047]'
+                  : 'border-[#3a455c] bg-[#212a3d] text-[#f4d58d]'
+            }`}
           >
             <FastForward className="h-3.5 w-3.5 shrink-0" />
             {battleSpeed}x

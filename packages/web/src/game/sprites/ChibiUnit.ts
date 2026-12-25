@@ -354,7 +354,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     return new Promise((resolve) => {
       const dx = (targetX - this.homeX) * 0.42;
       const dy = (targetY - this.homeY) * 0.42;
-      const dur = Math.max(90, Math.round(180 / speedMultiplier));
+      const dur = Math.max(32, Math.round(180 / speedMultiplier));
       this.scene.tweens.add({
         targets: this,
         x: this.homeX + dx,
@@ -375,7 +375,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     return new Promise((resolve) => {
       this.sprite.setTintFill(0xffd6d6);
       const offset = this.side === 'enemy' ? 10 : -10;
-      const dur = Math.max(60, Math.round(120 / speedMultiplier));
+      const dur = Math.max(24, Math.round(120 / speedMultiplier));
       this.scene.tweens.add({
         targets: this,
         x: this.homeX + offset,
@@ -417,7 +417,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
   public playCaptured(destX: number, destY: number, speedMultiplier: number): Promise<void> {
     return new Promise((resolve) => {
       this.sprite.setTint(0xfde047);
-      const dur = Math.max(200, Math.round(460 / speedMultiplier));
+      const dur = Math.max(90, Math.round(460 / speedMultiplier));
       this.scene.tweens.add({
         targets: this,
         x: destX,

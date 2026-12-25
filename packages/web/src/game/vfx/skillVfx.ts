@@ -23,7 +23,7 @@ export async function playSkillVfx(
   targets: Point[],
   speedMultiplier: number,
 ): Promise<void> {
-  const dur = (ms: number) => Math.max(80, Math.round(ms / speedMultiplier));
+  const dur = (ms: number) => Math.max(30, Math.round(ms / speedMultiplier));
 
   switch (vfx) {
     case 'fire_storm':
@@ -335,7 +335,7 @@ export async function playInterruptBanner(
   speedMultiplier: number,
 ): Promise<void> {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const dur = Math.max(260, Math.round(620 / speedMultiplier));
+  const dur = Math.max(120, Math.round(620 / speedMultiplier));
 
   const ring = scene.add.circle(x, y, 22, 0xfde047, 0.28);
   ring.setStrokeStyle(4, 0xfef08a, 1);

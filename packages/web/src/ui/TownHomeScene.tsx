@@ -114,6 +114,10 @@ export function TownHomeScene() {
   const bagKindCount = Object.values(gameState.inventory).filter((qty) => qty > 0).length;
   const hasWanderingMerchant = Boolean(gameState.wanderingMerchant);
   const towerBest = gameState.tower?.highestFloor ?? 0;
+  // 新手前 3 关在主城提供轻量脉动指引：重伤指驿馆，否则指点将出征
+  const isNoviceStage = gameState.clearedStageIds.length < 3;
+  const guideTavern = partyInjured;
+  const guideStages = isNoviceStage && !partyInjured;
 
   // 八大建筑古风地标精准锚定在 9:16 竖版城池画卷的每一栋真实建筑上
   const landmarks: LandmarkDef[] = [
@@ -164,13 +168,15 @@ export function TownHomeScene() {
     {
       id: 'tavern',
       title: '江湖驿馆',
-      sub: `${gameState.roster.length}位名将`,
+      sub: partyInjured ? '点击一键休整' : `${gameState.roster.length}位名将`,
       xPct: 24,
       yPct: 59,
       icon: Home,
-      plateCls: 'border-[#fde68a]/90 bg-gradient-to-b from-[#1e523d]/92 to-[#123627]/94 text-[#f0fdf4]',
+      plateCls: guideTavern
+        ? 'border-rose-300 bg-gradient-to-b from-[#8c231c]/95 to-[#5e1511]/95 text-white ring-4 ring-rose-400/50'
+        : 'border-[#fde68a]/90 bg-gradient-to-b from-[#1e523d]/92 to-[#123627]/94 text-[#f0fdf4]',
       featured: true,
-      badge: partyInjured ? '重伤' : undefined,
+      badge: partyInjured ? '先休整' : undefined,
       badgeTone: 'rose',
       onClick: () => setTownTab('tavern'),
     },
@@ -189,14 +195,16 @@ export function TownHomeScene() {
     {
       id: 'stages',
       title: '点将出征',
-      sub: `${gameState.clearedStageIds.length}/${ALL_STAGES.length}关`,
+      sub: guideStages ? '由此继续主线' : `${gameState.clearedStageIds.length}/${ALL_STAGES.length}关`,
       xPct: 28,
       yPct: 84,
       icon: Swords,
-      plateCls: 'border-[#fde047] bg-gradient-to-b from-[#9e261e]/95 to-[#6b1510]/95 text-[#fff8e7]',
+      plateCls: guideStages
+        ? 'border-[#fde047] bg-gradient-to-b from-[#b8332a]/96 to-[#7d1912]/96 text-[#fff8e7] ring-4 ring-[#fde047]/55'
+        : 'border-[#fde047] bg-gradient-to-b from-[#9e261e]/95 to-[#6b1510]/95 text-[#fff8e7]',
       featured: true,
-      badge: readyQuestCount > 0 ? readyQuestCount : undefined,
-      badgeTone: 'rose',
+      badge: readyQuestCount > 0 ? readyQuestCount : guideStages ? '主线' : undefined,
+      badgeTone: readyQuestCount > 0 ? 'rose' : 'amber',
       onClick: () => setTownTab('stages'),
     },
     {
@@ -216,25 +224,19 @@ export function TownHomeScene() {
   return (
     <div
       ref={containerRef}
-      className="relative flex flex-1 min-h-0 w-full items-center justify-center overflow-hidden bg-[#10151f] text-[#fdf6e3] safe-bottom"
+      className="relative flex flex-1 min-h-0 w-full items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,_#2c241b_0%,_#151922_70%,_#0d111a_100%)] text-[#fdf6e3] safe-bottom"
     >
-      {/* 宽屏两侧柔焦古风底图延展，消除黑边突兀感 */}
-      <img
-        src={imgSrc}
-        alt=""
-        aria-hidden="true"
-        draggable={false}
-        className="pointer-events-none absolute inset-0 h-full w-full scale-110 select-none object-cover opacity-35 blur-2xl"
-      />
-
-      {/* 严格 9:16 一屏无滚动古风主城立轴画卷 */}
+      {/* 严格 9:16 一屏无滚动古风主城立轴画卷（移除高开销双图 blur 滤镜，确保切回主城零帧延迟） */}
       <div
         style={{ width: `${canvasBox.w}px`, height: `${canvasBox.h}px` }}
-        className="relative shrink-0 select-none overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.7)] sm:border-x sm:border-[#c68b2c]/40"
+        className="relative shrink-0 select-none overflow-hidden bg-[#1e1b18] shadow-[0_0_50px_rgba(0,0,0,0.7)] sm:border-x sm:border-[#c68b2c]/40"
       >
         <img
           src={imgSrc}
           alt="三国古风主城竖版全景"
+          loading="eager"
+          decoding="sync"
+          fetchPriority="high"
           onError={() => setBgFallback(true)}
           draggable={false}
           className="pointer-events-none block h-full w-full object-cover"

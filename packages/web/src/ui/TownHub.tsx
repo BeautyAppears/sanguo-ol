@@ -13,10 +13,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useRef } from 'react';
 import { useSoundMuted } from '../game/soundEngine.js';
 import { useGameStore } from '../stores/useGameStore.js';
 import { BondsCodexPage } from './BondsCodexPage.js';
 import { CharacterTrainPage } from './CharacterTrainPage.js';
+import { GmPanel } from './GmPanel.js';
 import { InventorySavePanel } from './InventorySavePanel.js';
 import { MarketPanel } from './MarketPanel.js';
 import { MentorPanel } from './MentorPanel.js';
@@ -39,36 +41,25 @@ export function TownHub() {
     returnToTitle,
   } = useGameStore();
   const [soundMuted, toggleSoundMute] = useSoundMuted();
+  const gmTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
 
   if (!gameState) return null;
 
+  /** 连点顶栏侠名 5 次秒开 GM 调试暗门，不污染日常主城视觉 */
+  const handleHeroNameTap = () => {
+    const now = Date.now();
+    if (now - gmTapRef.current.lastTs > 1500) {
+      gmTapRef.current = { count: 1, lastTs: now };
+      return;
+    }
+    gmTapRef.current = { count: gmTapRef.current.count + 1, lastTs: now };
+    if (gmTapRef.current.count >= 5) {
+      gmTapRef.current = { count: 0, lastTs: 0 };
+      openSubPage('gm');
+    }
+  };
+
   const backLabel = townTab === 'home' ? '返回主城' : '返回驿馆';
-
-  // 重度子页面全屏呈现（世界大地图 / 过关斩将爬塔 / 角色培养 / 羁绊名将谱 / 存档管理）
-  if (townSubPage === 'worldMap') {
-    return (
-      <WorldMapPage
-        onBack={closeSubPage}
-        onOpenShopAfterTravel={() => {
-          closeSubPage();
-          setTownTab('stages');
-        }}
-      />
-    );
-  }
-  if (townSubPage === 'tower') {
-    return <TowerPage onBack={closeSubPage} />;
-  }
-  if (townSubPage === 'train') {
-    return <CharacterTrainPage onBack={closeSubPage} backLabel={backLabel} />;
-  }
-  if (townSubPage === 'bonds') {
-    return <BondsCodexPage onBack={closeSubPage} backLabel={backLabel} />;
-  }
-  if (townSubPage === 'save') {
-    return <SavePage onBack={closeSubPage} />;
-  }
-
   const hero = gameState.roster.find((u) => u.isHero) ?? gameState.roster[0];
   const currentRegion = getRegionDef(gameState.currentRegionId ?? 'heifeng');
   const partyInjured = hasCriticallyInjuredParty(gameState);
@@ -86,9 +77,14 @@ export function TownHub() {
       <header className="sticky top-0 z-30 shrink-0 border-b border-[#3a4254] bg-[#171d29] text-[#f8f4ec] shadow-md safe-top">
         <div className="mx-auto flex h-12 max-w-4xl flex-nowrap items-center justify-between gap-2 px-3 sm:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            <span className="font-title truncate text-sm text-[#fdf6e3] sm:text-base">
+            <button
+              type="button"
+              onClick={handleHeroNameTap}
+              title="连点 5 次可开启 GM 测试面板"
+              className="font-title truncate text-left text-sm text-[#fdf6e3] focus:outline-none sm:text-base"
+            >
               {gameState.playerName}
-            </span>
+            </button>
             <span className="shrink-0 rounded bg-[#b8332a] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white tabular-nums">
               Lv.{hero?.level ?? 1}
             </span>
@@ -153,10 +149,12 @@ export function TownHub() {
         </div>
       </header>
 
-      {isHome ? (
-        /* 一屏零滚动沉浸式古风三国主城画卷 */
+      {/* 常驻保活主城画卷 DOM 与纹理，切去各建筑或全屏子页返回时 0ms 瞬现无闪烁 */}
+      <div className={isHome ? 'flex flex-1 min-h-0 flex-col' : 'hidden'}>
         <TownHomeScene />
-      ) : (
+      </div>
+
+      {!isHome && (
         <>
           {/* 各建筑功能页内容区 */}
           <main className="mx-auto w-full min-w-0 max-w-4xl flex-1 px-3 py-3 pb-20 sm:px-5 sm:py-4">
@@ -210,6 +208,22 @@ export function TownHub() {
           </nav>
         </>
       )}
+
+      {/* 重度子页面以 fixed 全屏覆盖呈现，不卸载底层主城画卷 */}
+      {townSubPage === 'worldMap' && (
+        <WorldMapPage
+          onBack={closeSubPage}
+          onOpenShopAfterTravel={() => {
+            closeSubPage();
+            setTownTab('stages');
+          }}
+        />
+      )}
+      {townSubPage === 'tower' && <TowerPage onBack={closeSubPage} />}
+      {townSubPage === 'train' && <CharacterTrainPage onBack={closeSubPage} backLabel={backLabel} />}
+      {townSubPage === 'bonds' && <BondsCodexPage onBack={closeSubPage} backLabel={backLabel} />}
+      {townSubPage === 'save' && <SavePage onBack={closeSubPage} />}
+      {townSubPage === 'gm' && <GmPanel onBack={closeSubPage} />}
     </div>
   );
 }

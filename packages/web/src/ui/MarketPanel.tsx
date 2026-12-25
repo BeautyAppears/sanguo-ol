@@ -10,7 +10,6 @@ import {
 import {
   AlertTriangle,
   CheckCircle2,
-  Info,
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
@@ -43,18 +42,31 @@ const STAT_LABEL: Record<string, string> = {
   spd: '速度',
 };
 
-/** 提炼商品核心效果标签列表，用于详情弹窗一目了然展示 */
+/** 提炼商品核心效果标签列表，用于卡片内联速览与详情弹窗一目了然展示 */
 function buildItemEffectHighlights(item: ItemDef): string[] {
   const highlights: string[] = [];
-  if (item.revive) highlights.push('令阵亡队友起死回生');
-  if (item.healHp) highlights.push(`恢复生命 +${item.healHp}`);
-  if (item.healMp) highlights.push(`恢复真气 +${item.healMp}`);
+  if (item.revive) highlights.push('复活队友');
+  if (item.targetAllAllies) highlights.push('全队生效');
+  if (item.healHpPercent) {
+    highlights.push(`回血${Math.round(item.healHpPercent * 100)}%`);
+  } else if (item.healHp) {
+    highlights.push(`生命+${item.healHp}`);
+  }
+  if (item.healMpPercent) {
+    highlights.push(`回气${Math.round(item.healMpPercent * 100)}%`);
+  } else if (item.healMp) {
+    highlights.push(`真气+${item.healMp}`);
+  }
+  if (item.cleanseDebuffs) highlights.push('净化异常');
   if (item.captureBonus) {
-    highlights.push(`战阵招降成功率额外 +${Math.round(item.captureBonus * 100)}%`);
+    highlights.push(`招降+${Math.round(item.captureBonus * 100)}%`);
+  }
+  if (item.teachesSkillId && SKILLS[item.teachesSkillId]) {
+    highlights.push(`习得【${SKILLS[item.teachesSkillId].name}】`);
   }
   if (item.statBonus) {
     for (const [k, v] of Object.entries(item.statBonus)) {
-      if (v) highlights.push(`${STAT_LABEL[k] ?? k} +${v}`);
+      if (v) highlights.push(`${STAT_LABEL[k] ?? k}+${v}`);
     }
   }
   return highlights;
@@ -139,14 +151,13 @@ export function MarketPanel() {
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="font-title shrink-0 text-base text-[#1e1915]">自由集市</h2>
-            {gameState.flags.scamMerchantExposed ? (
+            {gameState.flags.scamMerchantExposed && (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
                 <ShieldCheck className="h-3 w-3" />
                 已打假
               </span>
-            ) : (
-              <span className="min-w-0 truncate text-xs text-[#6e5c4a]">玩家交易行 · 点商品看效果</span>
             )}
+            <span className="min-w-0 truncate text-xs text-[#6e5c4a]">点击商品查看详情</span>
           </div>
         </div>
         <button
@@ -203,6 +214,7 @@ export function MarketPanel() {
             if (!item) return null;
             const isDanger = alert.level === 'danger';
             const isDisabled = Boolean(listing.sold || listing.exposed);
+            const effectTags = buildItemEffectHighlights(item);
 
             return (
               <div
@@ -255,6 +267,20 @@ export function MarketPanel() {
                     >
                       招牌：{listing.title}
                     </p>
+
+                    {/* 核心效果直接内联展示，扫一眼即懂好坏，无需点“看效果” */}
+                    {effectTags.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1 tabular-nums">
+                        {effectTags.slice(0, 4).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded bg-emerald-100/80 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* 右侧价格区 */}
@@ -281,17 +307,16 @@ export function MarketPanel() {
                   </div>
                 )}
 
-                {/* 底部信息与操作按钮 */}
+                {/* 底部摊主信息与操作按钮：去掉多余的“看效果”，给摊主完整显示空间 */}
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#e7dbc2] pt-1.5">
-                  <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[#6e5c4a]">
-                    <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#8c5a2b]">
-                      <Info className="h-3 w-3" />
-                      看效果
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#6e5c4a]">
+                    <span
+                      className={`font-bold ${isDanger ? 'text-rose-800' : 'text-[#4a3e33]'}`}
+                    >
+                      {listing.sellerName}
                     </span>
-                    <span className="text-[#c5b393]">·</span>
-                    <span className="truncate">{listing.sellerName}</span>
                     {!isDanger && (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-emerald-700">
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-emerald-700">
                         <CheckCircle2 className="h-3 w-3" />
                         实核
                       </span>
@@ -478,13 +503,19 @@ export function MarketPanel() {
                     onClick={() => {
                       const target = inspecting;
                       setInspecting(null);
-                      setConfirming(target);
+                      if (target.alert.level === 'danger') {
+                        setConfirming(target);
+                      } else {
+                        doPurchaseListing(target.listing.id);
+                      }
                     }}
                     className={`flex-1 rounded-xl py-2.5 text-sm font-bold text-white ${
                       inspecting.alert.level === 'danger' ? 'bg-rose-800' : 'bg-[#2a6f4e]'
                     }`}
                   >
-                    核对购买
+                    {inspecting.alert.level === 'danger'
+                      ? '核对高危购买'
+                      : `付款买下 (${inspecting.listing.totalPrice}铜)`}
                   </button>
                 </>
               )}

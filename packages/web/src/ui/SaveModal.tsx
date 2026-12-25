@@ -6,6 +6,7 @@ import {
   FolderUp,
   RefreshCw,
   Save,
+  Wrench,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MANUAL_SLOTS } from '../adapters/localAdapters.js';
@@ -29,6 +30,7 @@ export function SavePage({ onBack }: SavePageProps) {
     reloadLatestAutoSave,
     exportCurrentSave,
     importSaveFromText,
+    openSubPage,
     notify,
   } = useGameStore();
 
@@ -215,6 +217,26 @@ export function SavePage({ onBack }: SavePageProps) {
           >
             <FolderUp className="h-3.5 w-3.5" />
             导入并覆盖当前会话
+          </button>
+        </section>
+
+        {/* GM 开发者测试控制台直达入口 */}
+        <section className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/70 bg-amber-50/75 px-3.5 py-3 shadow-sm">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
+              <Wrench className="h-3.5 w-3.5 shrink-0 text-[#b8332a]" />
+              GM 测试控制台（也可连点主城顶部侠名 5 次直开）
+            </div>
+            <p className="mt-0.5 text-[11px] text-[#6e5c4a]">
+              一键发放资源/神装/天命名将、跳九章终章、跳爬塔、测重伤与奇遇
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openSubPage('gm')}
+            className="shrink-0 rounded-xl bg-[#1b1f2c] px-3 py-2 text-xs font-extrabold text-[#fde047] shadow active:scale-95"
+          >
+            打开 GM
           </button>
         </section>
       </main>

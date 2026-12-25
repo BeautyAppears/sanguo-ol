@@ -1,9 +1,25 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useGameStore } from './stores/useGameStore.js';
 import { EncounterModal } from './ui/EncounterModal.js';
 import { StoryModal } from './ui/StoryModal.js';
 import { TitleScreen } from './ui/TitleScreen.js';
 import { TownHub } from './ui/TownHub.js';
+
+// 模块级常驻已解码背景图引用，防止切出战斗/子页后浏览器回收位图导致回主城闪烁重绘
+const WARM_IMAGE_CACHE: HTMLImageElement[] = [];
+
+function warmUpCoreImages() {
+  if (WARM_IMAGE_CACHE.length > 0 || typeof Image === 'undefined') return;
+  for (const src of ['/assets/town_home.webp', '/assets/world_map.webp']) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = src;
+    if (typeof img.decode === 'function') {
+      void img.decode().catch(() => undefined);
+    }
+    WARM_IMAGE_CACHE.push(img);
+  }
+}
 
 // 按需懒加载 Phaser 战场模块，使开屏与主城首屏加载更轻量迅捷
 const BattleView = lazy(() =>
@@ -12,6 +28,10 @@ const BattleView = lazy(() =>
 
 export function App() {
   const { screen, toast } = useGameStore();
+
+  useEffect(() => {
+    warmUpCoreImages();
+  }, []);
 
   return (
     <>
