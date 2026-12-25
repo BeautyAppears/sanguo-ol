@@ -373,3 +373,130 @@ export async function playInterruptBanner(
   scene.cameras.main.shake(Math.round(dur * 0.4), 0.01);
   await wait(scene, Math.round(dur * 0.6));
 }
+
+/**
+ * 动漫大厂级「绝技立绘特写切入（Cut-in）」：
+ * 施放招牌绝技或 BOSS 终极蓄力技时，在画布中段高速斜切滑入角色大立绘与鎏金招式大字，
+ * 仅耗时 ~400ms（2x 下 ~230ms），3x/5x 极速扫荡自动跳过不拖节奏。
+ */
+export async function playSkillCutIn(
+  scene: Phaser.Scene,
+  options: {
+    width: number;
+    height: number;
+    textureKey: string;
+    flipX: boolean;
+    side: 'ally' | 'enemy';
+    unitName: string;
+    skillName: string;
+    speedMultiplier: number;
+  },
+): Promise<void> {
+  const { width, height, textureKey, flipX, side, unitName, skillName, speedMultiplier } = options;
+  if (speedMultiplier > 2 || width < 160 || height < 140) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const inDur = Math.max(95, Math.round(160 / speedMultiplier));
+  const holdDur = Math.max(120, Math.round(230 / speedMultiplier));
+  const outDur = Math.max(85, Math.round(140 / speedMultiplier));
+
+  const centerY = height * 0.46;
+  const bandH = Math.min(92, Math.max(66, height * 0.2));
+  const fromLeft = side === 'ally';
+
+  const container = scene.add.container(0, centerY);
+  container.setDepth(2400);
+
+  // 斜切鎏金/朱红（或敌方暗紫/猩红）动感底带
+  const bg = scene.add.graphics();
+  const fillColor = fromLeft ? 0x7c1d18 : 0x3b124d;
+  const borderColor = fromLeft ? 0xfde047 : 0xf43f5e;
+  bg.fillStyle(fillColor, 0.88);
+  bg.fillRect(0, -bandH / 2, width, bandH);
+  bg.fillStyle(borderColor, 0.95);
+  bg.fillRect(0, -bandH / 2, width, 3);
+  bg.fillRect(0, bandH / 2 - 3, width, 3);
+  // 几道速度线增强动漫切入张力
+  bg.lineStyle(1.5, 0xffffff, 0.22);
+  for (let i = -2; i <= 2; i += 1) {
+    const ly = i * (bandH * 0.16);
+    bg.lineBetween(0, ly, width, ly);
+  }
+  bg.setScale(1, 0.08);
+  container.add(bg);
+
+  // 角色大号特写立绘
+  const portraitSize = Math.min(128, bandH * 1.38);
+  const startX = fromLeft ? -portraitSize : width + portraitSize;
+  const restX = fromLeft ? Math.max(58, width * 0.22) : Math.min(width - 58, width * 0.78);
+  const portrait = scene.add.image(startX, -4, textureKey);
+  portrait.setFlipX(flipX);
+  portrait.setDisplaySize(portraitSize, portraitSize);
+  container.add(portrait);
+
+  // 招式大字 + 角色小名
+  const textX = fromLeft ? Math.min(width - 20, restX + portraitSize * 0.52) : Math.max(20, restX - portraitSize * 0.52);
+  const textOriginX = fromLeft ? 0 : 1;
+  const subTxt = scene.add.text(textX, -bandH * 0.24, unitName, {
+    fontFamily: '"PingFang SC", "Noto Sans SC", sans-serif',
+    fontSize: '12px',
+    fontStyle: 'bold',
+    color: fromLeft ? '#fde68a' : '#fda4af',
+    stroke: '#101520',
+    strokeThickness: 3,
+    resolution: dpr,
+  });
+  subTxt.setOrigin(textOriginX, 0.5);
+  subTxt.setAlpha(0);
+  container.add(subTxt);
+
+  const mainTxt = scene.add.text(textX, bandH * 0.12, `「${skillName}」`, {
+    fontFamily: '"Songti SC", "Noto Serif SC", "PingFang SC", serif',
+    fontSize: width < 400 ? '21px' : '25px',
+    fontStyle: 'bold',
+    color: '#ffffff',
+    stroke: fromLeft ? '#5c1410' : '#2e1065',
+    strokeThickness: 5,
+    resolution: dpr,
+  });
+  mainTxt.setOrigin(textOriginX, 0.5);
+  mainTxt.setScale(1.3);
+  mainTxt.setAlpha(0);
+  container.add(mainTxt);
+
+  scene.tweens.add({
+    targets: bg,
+    scaleY: 1,
+    duration: inDur,
+    ease: 'Cubic.easeOut',
+  });
+  scene.tweens.add({
+    targets: portrait,
+    x: restX,
+    duration: inDur,
+    ease: 'Back.easeOut',
+  });
+  scene.tweens.add({
+    targets: [subTxt, mainTxt],
+    alpha: 1,
+    scale: 1,
+    duration: inDur,
+    ease: 'Cubic.easeOut',
+  });
+
+  await wait(scene, inDur + holdDur);
+
+  if (!scene.sys.isActive()) {
+    container.destroy();
+    return;
+  }
+
+  scene.tweens.add({
+    targets: container,
+    alpha: 0,
+    duration: outDur,
+    ease: 'Quad.easeIn',
+    onComplete: () => container.destroy(),
+  });
+  await wait(scene, Math.round(outDur * 0.65));
+}

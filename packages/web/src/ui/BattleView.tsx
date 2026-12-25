@@ -83,7 +83,6 @@ export function BattleView() {
     battleSpeed,
     autoBattle,
     autoTower,
-    autoTowerRun,
     autoTowerNextFloor,
     selectedTargetId,
     battleSummary,
@@ -447,11 +446,6 @@ export function BattleView() {
     });
   };
 
-  const hasTopBanner = Boolean(
-    (battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null)) ||
-      chargingBoss?.charging,
-  );
-
   // 主线胜利时的下一关推荐（已解锁且无阻塞剧情时提供一键直推）
   const nextMainStage = useMemo(() => {
     if (!battleSummary || battleSummary.outcome !== 'victory' || battleSummary.mode !== 'stage') {
@@ -569,91 +563,68 @@ export function BattleView() {
         </div>
       </header>
 
-      {/* 中央 Phaser 3 WebGL Q 版战场舞台（横幅与出手条均采用绝对悬浮，彻底防止画布 Resize 晃动） */}
+      {/* 顶部常驻定高出手顺序带（移出画布独立占位，彻底避免遮挡 1 号位血条且 0px 晃动） */}
+      <div className="col-span-full flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#252f42] bg-[#121825] px-2.5 sm:px-3">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
+          <span className="shrink-0 text-[10px] font-extrabold text-[#f4d58d]">出手序</span>
+          {turnPreviewUnits.map((u, idx) => {
+            const isCurrent = idx === 0 && u.uid === battle.activeUnitId;
+            const isEnemy = u.side === 'enemy';
+            return (
+              <button
+                key={u.uid}
+                type="button"
+                title={`${isEnemy ? '敌方' : '我方'}：${u.name}（速度 ${u.spd}）`}
+                onClick={() => handleUnitClick(u)}
+                className={`relative shrink-0 rounded-full border-2 p-0.5 transition active:scale-95 ${
+                  isCurrent
+                    ? 'scale-105 border-[#fde047] bg-[#fde047]/20 shadow'
+                    : isEnemy
+                      ? 'border-rose-400/80 bg-rose-950/60 opacity-90'
+                      : 'border-emerald-400/80 bg-emerald-950/60 opacity-90'
+                }`}
+              >
+                <ChibiAvatar appearance={u.appearance} size={20} />
+                {u.charging && (
+                  <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-ping rounded-full bg-rose-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 右侧：爬塔连爬快捷状态条 / 宽屏操作提示 */}
+        {battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null) ? (
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold text-emerald-200 tabular-nums">
+            <Repeat className="h-3 w-3 shrink-0 animate-spin text-amber-300 [animation-duration:3s]" />
+            <span className="hidden sm:inline">
+              {autoTowerNextFloor !== null
+                ? `即将进军第 ${autoTowerNextFloor} 层`
+                : `连爬中·第 ${battle.towerFloor ?? ''} 层`}
+            </span>
+            <button
+              type="button"
+              onClick={stopAutoTowerAndShowSummary}
+              className="inline-flex items-center gap-0.5 rounded-md border border-rose-300/50 bg-rose-700/90 px-2 py-0.5 text-[10px] font-extrabold text-white active:scale-95"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              停爬
+            </button>
+          </div>
+        ) : (
+          <span className="hidden shrink-0 text-[11px] font-semibold text-[#94a3b8] sm:inline">
+            单击选目标 · 长按或点 ℹ 查敌情
+          </span>
+        )}
+      </div>
+
+      {/* 中央 Phaser 3 WebGL Q 版战场舞台（顶部零悬浮遮挡，1 号位血条完整可见） */}
       <div className="battle-field relative w-full flex-1 min-h-[110px] overflow-hidden">
         <div
           ref={canvasHostRef}
           onContextMenu={(e) => e.preventDefault()}
           className="phaser-stage h-full w-full"
         />
-
-        {/* 悬浮横幅层：爬塔连爬 & BOSS 蓄力预警（不占文档流，绝不挤压画布高度） */}
-        {hasTopBanner && (
-          <div className="absolute inset-x-2 top-2 z-10 flex flex-col gap-1">
-            {battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null) && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/45 bg-emerald-900/92 px-2.5 py-1 text-xs font-bold text-emerald-50 shadow-lg backdrop-blur-sm">
-                <div className="flex min-w-0 items-center gap-1.5 tabular-nums">
-                  <Repeat className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300 [animation-duration:3s]" />
-                  <span className="truncate">
-                    {autoTowerNextFloor !== null
-                      ? `第 ${battle.towerFloor ?? ''} 层大捷！即将自动进军第 ${autoTowerNextFloor} 层…`
-                      : `自动连爬中 · 第 ${battle.towerFloor ?? ''} 层`}
-                    {autoTowerRun && autoTowerRun.floorsCleared > 0
-                      ? `（已破 ${autoTowerRun.floorsCleared} 层 · +${autoTowerRun.gold}铜）`
-                      : ''}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={stopAutoTowerAndShowSummary}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-300/50 bg-rose-700/90 px-2 py-0.5 text-[11px] font-extrabold text-white active:scale-95"
-                >
-                  <Square className="h-2.5 w-2.5 fill-current" />
-                  停止
-                </button>
-              </div>
-            )}
-
-            {chargingBoss?.charging && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-rose-300/60 bg-rose-800/92 px-2.5 py-1 text-xs font-bold text-white shadow-lg backdrop-blur-sm">
-                <AlertOctagon className="h-4 w-4 shrink-0 animate-pulse text-amber-300" />
-                <span className="truncate">{chargingBoss.charging.warningText}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 左上角极简出手顺序条（点击头像可直接选中对应敌/友目标） */}
-        {isBattleSynced && !contextLost && !inspectedEnemy && !showLogs && turnPreviewUnits.length > 0 && (
-          <div
-            className={`absolute left-2 z-10 flex items-center gap-1 rounded-full border border-[#c68b2c]/35 bg-[#101624]/80 px-2 py-1 backdrop-blur-sm ${
-              hasTopBanner ? 'top-11' : 'top-2'
-            }`}
-          >
-            <span className="text-[10px] font-extrabold text-[#f4d58d]">序</span>
-            {turnPreviewUnits.map((u, idx) => {
-              const isCurrent = idx === 0 && u.uid === battle.activeUnitId;
-              const isEnemy = u.side === 'enemy';
-              return (
-                <button
-                  key={u.uid}
-                  type="button"
-                  title={`${isEnemy ? '敌方' : '我方'}：${u.name}（速度 ${u.spd}）`}
-                  onClick={() => handleUnitClick(u)}
-                  className={`relative rounded-full border-2 p-0.5 transition active:scale-95 ${
-                    isCurrent
-                      ? 'scale-110 border-[#fde047] bg-[#fde047]/20 shadow'
-                      : isEnemy
-                        ? 'border-rose-400/80 bg-rose-950/60 opacity-90'
-                        : 'border-emerald-400/80 bg-emerald-950/60 opacity-90'
-                  }`}
-                >
-                  <ChibiAvatar appearance={u.appearance} size={20} />
-                  {u.charging && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-ping rounded-full bg-rose-500" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* 战场右上角极简手势提示（仅宽屏或无顶部横幅时显示，避免拥挤） */}
-        {isBattleSynced && !contextLost && !inspectedEnemy && !showLogs && !hasTopBanner && (
-          <div className="pointer-events-none absolute right-2 top-2 hidden rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-[#e2e8f0]/90 backdrop-blur-sm sm:block">
-            单击选目标 · 长按或点 ℹ 查敌情
-          </div>
-        )}
 
         {!isBattleSynced && !contextLost && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#131b2b]/85 text-sm font-bold text-[#f4d58d]">
@@ -680,13 +651,24 @@ export function BattleView() {
           </div>
         )}
 
-        {/* 悬浮最新一行战报速览 */}
-        {battle.logs.length > 0 && !showLogs && !inspectedEnemy && (
-          <div className="battle-log-preview pointer-events-none absolute inset-x-2 bottom-2 flex justify-center">
-            <div className="max-w-xl truncate rounded-full border border-[#c68b2c]/40 bg-[#101520]/85 px-3.5 py-1 text-xs font-semibold text-[#f8f4ec] backdrop-blur">
-              {battle.logs[battle.logs.length - 1]}
+        {/* 底部悬浮区：BOSS 蓄力红警优先贴底展示（紧邻技能栏上方，不挡角色血条），常态展示最新战报 */}
+        {chargingBoss?.charging && !showLogs && !inspectedEnemy ? (
+          <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center">
+            <div className="flex max-w-xl items-center gap-1.5 rounded-xl border border-rose-300/75 bg-rose-800/95 px-3 py-1 text-xs font-extrabold text-white shadow-xl backdrop-blur-sm">
+              <AlertOctagon className="h-4 w-4 shrink-0 animate-pulse text-amber-300" />
+              <span className="truncate">{chargingBoss.charging.warningText}</span>
             </div>
           </div>
+        ) : (
+          battle.logs.length > 0 &&
+          !showLogs &&
+          !inspectedEnemy && (
+            <div className="battle-log-preview pointer-events-none absolute inset-x-2 bottom-2 flex justify-center">
+              <div className="max-w-xl truncate rounded-full border border-[#c68b2c]/40 bg-[#101520]/85 px-3.5 py-1 text-xs font-semibold text-[#f8f4ec] backdrop-blur">
+                {battle.logs[battle.logs.length - 1]}
+              </div>
+            </div>
+          )
         )}
 
         {/* 长按或点击 ℹ 后弹出的完整清晰敌情卡 */}

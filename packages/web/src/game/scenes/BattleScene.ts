@@ -5,7 +5,7 @@ import { applyRetinaCamera, getLogicalSize } from '../config.js';
 import { battleBus, type PlayBatchPayload } from '../eventBus.js';
 import { soundEngine } from '../soundEngine.js';
 import { ChibiUnit } from '../sprites/ChibiUnit.js';
-import { playInterruptBanner, playSkillVfx } from '../vfx/skillVfx.js';
+import { playInterruptBanner, playSkillCutIn, playSkillVfx } from '../vfx/skillVfx.js';
 
 /**
  * 核心回合制战场舞台场景（Phaser 3 WebGL 60 FPS）。
@@ -423,11 +423,32 @@ export class BattleScene extends Phaser.Scene {
             .map((id) => this.unitMap.get(id))
             .filter((u): u is ChibiUnit => Boolean(u));
           if (caster && targetUnits.length > 0) {
+            // 招牌绝技（非普攻，我方武将或敌方 BOSS）触发动漫级立绘特写切入
+            const shouldCutIn =
+              ev.skillId !== 'basic_attack' &&
+              speedMultiplier <= 2 &&
+              (caster.side === 'ally' || caster.isBoss);
+            if (shouldCutIn) {
+              const { width, height } = getLogicalSize(this);
+              await playSkillCutIn(this, {
+                width,
+                height,
+                textureKey: caster.resolvedTextureKey,
+                flipX: caster.spriteFlipX,
+                side: caster.side,
+                unitName: caster.unitName,
+                skillName: ev.skillName,
+                speedMultiplier,
+              });
+            }
+
             soundEngine.playSkillVfx(ev.vfx);
             this.spawnFloatingText(caster.homeX, caster.homeY - 34, ev.skillName, '#fde68a', speedMultiplier, 14);
             const firstTarget = targetUnits[0];
             if (ev.vfx === 'slash' || ev.vfx === 'twin_strike' || ev.vfx === 'blood_sacrifice') {
               await caster.playLunge(firstTarget.homeX, firstTarget.homeY, speedMultiplier);
+            } else {
+              await caster.playCastPose(speedMultiplier);
             }
             await playSkillVfx(
               this,
@@ -444,7 +465,7 @@ export class BattleScene extends Phaser.Scene {
           if (actor) {
             soundEngine.playHit(false);
             this.spawnFloatingText(actor.homeX, actor.homeY, `自损 -${ev.amount}`, '#fca5a5', speedMultiplier, 15);
-            await actor.playHit(speedMultiplier);
+            await actor.playHit(speedMultiplier, false);
           }
           break;
         }
@@ -454,7 +475,7 @@ export class BattleScene extends Phaser.Scene {
             const heavy = Boolean(ev.isPercent || ev.isCrit || ev.killed);
             soundEngine.playHit(heavy);
             if (heavy) {
-              this.cameras.main.shake(Math.round(130 / speedMultiplier), ev.isPercent ? 0.008 : 0.005);
+              this.cameras.main.shake(Math.round(145 / speedMultiplier), ev.isPercent ? 0.009 : 0.006);
             }
             const prefix = ev.isPercent ? '舍命 ' : ev.isCrit ? '暴击 ' : '';
             const color = ev.isPercent ? '#fda4af' : ev.isCrit ? '#fde047' : '#ffffff';
@@ -466,7 +487,7 @@ export class BattleScene extends Phaser.Scene {
               speedMultiplier,
               ev.isPercent || ev.isCrit ? 21 : 17,
             );
-            await target.playHit(speedMultiplier);
+            await target.playHit(speedMultiplier, heavy);
           }
           break;
         }
@@ -562,6 +583,15 @@ export class BattleScene extends Phaser.Scene {
         }
         case 'battle_end': {
           soundEngine.playBattleOutcome(ev.outcome === 'victory');
+          if (ev.outcome === 'victory') {
+            let idx = 0;
+            for (const sprite of this.unitMap.values()) {
+              if (sprite.side === 'ally' && sprite.alpha > 0.5) {
+                sprite.playVictoryHop(idx * 65);
+                idx += 1;
+              }
+            }
+          }
           break;
         }
         default:

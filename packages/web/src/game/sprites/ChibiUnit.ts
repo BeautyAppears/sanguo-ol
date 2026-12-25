@@ -19,13 +19,19 @@ const STATUS_SHORT_LABEL: Record<string, { label: string; color: string }> = {
 export class ChibiUnit extends Phaser.GameObjects.Container {
   public readonly uid: string;
   public readonly side: 'ally' | 'enemy';
+  public readonly unitName: string;
+  public readonly isBoss: boolean;
+  public readonly resolvedTextureKey: string;
+  public readonly spriteFlipX: boolean;
   public homeX: number;
   public homeY: number;
 
+  private footShadow: Phaser.GameObjects.Ellipse;
   private sprite: Phaser.GameObjects.Image;
   private activeRing: Phaser.GameObjects.Ellipse;
   private targetRing: Phaser.GameObjects.Ellipse;
   private chargeAura: Phaser.GameObjects.Ellipse;
+  private auraEmitter?: Phaser.GameObjects.Particles.ParticleEmitter;
   private hpBarBg: Phaser.GameObjects.Rectangle;
   private hpBarFill: Phaser.GameObjects.Rectangle;
   private nameLabel: Phaser.GameObjects.Text;
@@ -35,12 +41,15 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
   private stunStars: Phaser.GameObjects.Container;
 
   private breatheTween?: Phaser.Tweens.Tween;
+  private swayTween?: Phaser.Tweens.Tween;
+  private shadowTween?: Phaser.Tweens.Tween;
   private chargeTween?: Phaser.Tweens.Tween;
   private longPressTimer?: Phaser.Time.TimerEvent;
   private longPressTriggered = false;
   private downX = 0;
   private downY = 0;
   private unitScale: number;
+  private baseDisplayDim: number;
 
   constructor(
     scene: Phaser.Scene,
@@ -54,6 +63,8 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     super(scene, x, y);
     this.uid = unit.uid;
     this.side = unit.side;
+    this.unitName = unit.name;
+    this.isBoss = unit.isBoss;
     this.homeX = x;
     this.homeY = y;
 
@@ -61,8 +72,8 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     const visualMul = Math.min(unit.appearance.scale ?? 1, 1.15);
     this.unitScale = baseScale * visualMul;
 
-    // 0. 脚底柔和椭圆地面投影，精准对齐 512x512 立绘的 94% 脚底基线
-    const footShadow = scene.add.ellipse(
+    // 0. 脚底柔和椭圆地面投影，随呼吸轻微缩放增强立体落地感
+    this.footShadow = scene.add.ellipse(
       0,
       39 * this.unitScale,
       58 * this.unitScale,
@@ -70,7 +81,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       0x080a0f,
       0.48,
     );
-    this.add(footShadow);
+    this.add(this.footShadow);
 
     // 1. 当前行动脚底流光环（鎏金）
     this.activeRing = scene.add.ellipse(0, 39 * this.unitScale, 72 * this.unitScale, 20 * this.unitScale, 0xf4c44e, 0.28);
@@ -107,11 +118,40 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
         ? fallbackKey
         : 'chibi_fallback_right';
 
+    this.resolvedTextureKey = resolvedKey;
+    this.spriteFlipX = hasHdSprite ? shouldFlipChibiX(unit.appearance.textureKey, unit.side) : false;
+
+    // 3.5 无双 / 神品 / BOSS 专属周身微光粒子气场（轻量上升星尘，一眼辨识王牌武将）
+    if (
+      scene.textures.exists('fx_glow') &&
+      (unit.quality === 'legendary' || unit.quality === 'epic' || unit.isBoss)
+    ) {
+      const auraTint =
+        unit.isBoss
+          ? [0xf87171, 0xfbbf24]
+          : unit.quality === 'legendary'
+            ? [0xfde047, 0xfef08a, 0xf59e0b]
+            : [0xc084fc, 0xe879f9];
+      this.auraEmitter = scene.add.particles(0, 0, 'fx_glow', {
+        x: { min: -26 * this.unitScale, max: 26 * this.unitScale },
+        y: { min: 14 * this.unitScale, max: 38 * this.unitScale },
+        speedY: { min: -30, max: -14 },
+        speedX: { min: -6, max: 6 },
+        scale: { start: 0.22 * this.unitScale, end: 0 },
+        alpha: { start: 0.65, end: 0 },
+        tint: auraTint,
+        lifespan: 1350,
+        frequency: unit.quality === 'legendary' || unit.isBoss ? 220 : 320,
+      });
+      this.add(this.auraEmitter);
+    }
+
     this.sprite = scene.add.image(0, 0, resolvedKey);
     if (hasHdSprite) {
-      this.sprite.setFlipX(shouldFlipChibiX(unit.appearance.textureKey, unit.side));
+      this.sprite.setFlipX(this.spriteFlipX);
     }
     const displayDim = (hasHdSprite ? 92 : 84) * this.unitScale;
+    this.baseDisplayDim = displayDim;
     this.sprite.setDisplaySize(displayDim, displayDim);
     this.add(this.sprite);
 
@@ -222,12 +262,30 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     this.statusGroup = scene.add.container(0, barY - 14);
     this.add(this.statusGroup);
 
-    // 呼吸微动 Tween（错开相位，画面灵动）
+    // 拟真生命感待机：呼吸伸缩 + 轻柔重心微倾摇摆 + 地面投影联动
+    const breatheDur = 900 + Math.floor(Math.random() * 260);
     this.breatheTween = scene.tweens.add({
       targets: this.sprite,
-      scaleY: this.sprite.scaleY * 1.045,
-      y: -2.5,
-      duration: 950 + Math.floor(Math.random() * 250),
+      scaleY: this.sprite.scaleY * 1.048,
+      y: -3,
+      duration: breatheDur,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+    this.swayTween = scene.tweens.add({
+      targets: this.sprite,
+      rotation: { from: -0.026, to: 0.026 },
+      duration: breatheDur * 1.45,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+    this.shadowTween = scene.tweens.add({
+      targets: this.footShadow,
+      scaleX: 0.92,
+      alpha: 0.38,
+      duration: breatheDur,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
@@ -336,10 +394,16 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       this.setAlpha(unit.captured ? 0 : isTargeted ? 0.7 : 0.25);
       this.sprite.setTint(0x6b7280);
       this.breatheTween?.pause();
+      this.swayTween?.pause();
+      this.shadowTween?.pause();
+      this.auraEmitter?.stop();
     } else {
       this.setAlpha(1);
       this.sprite.clearTint();
       this.breatheTween?.resume();
+      this.swayTween?.resume();
+      this.shadowTween?.resume();
+      this.auraEmitter?.start();
     }
   }
 
@@ -349,66 +413,209 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     }
   }
 
-  /** 前冲攻击动作演出 */
+  /** 在世界坐标系下生成一道半透明角色冲刺残影（Afterimage）并渐隐销毁 */
+  private spawnAfterimage(worldX: number, worldY: number, speedMultiplier: number): void {
+    if (!this.scene || !this.scene.sys.isActive()) return;
+    const ghost = this.scene.add.image(worldX, worldY, this.resolvedTextureKey);
+    ghost.setFlipX(this.spriteFlipX);
+    ghost.setDisplaySize(this.baseDisplayDim, this.baseDisplayDim);
+    ghost.setTint(this.side === 'ally' ? 0xfde68a : 0xfca5a5);
+    ghost.setAlpha(0.46);
+    ghost.setDepth(Math.max(1, this.depth - 2));
+    this.scene.tweens.add({
+      targets: ghost,
+      alpha: 0,
+      scaleX: ghost.scaleX * 0.92,
+      scaleY: ghost.scaleY * 0.92,
+      duration: Math.max(70, Math.round(220 / speedMultiplier)),
+      ease: 'Quad.easeOut',
+      onComplete: () => ghost.destroy(),
+    });
+  }
+
+  /** 升级版近战冲刺动作：蓄力微倾 → 暴起三道残影突袭 → 迅捷回弹 */
   public playLunge(targetX: number, targetY: number, speedMultiplier: number): Promise<void> {
     return new Promise((resolve) => {
-      const dx = (targetX - this.homeX) * 0.42;
-      const dy = (targetY - this.homeY) * 0.42;
-      const dur = Math.max(32, Math.round(180 / speedMultiplier));
+      const dx = (targetX - this.homeX) * 0.48;
+      const dy = (targetY - this.homeY) * 0.48;
+      const dir = this.side === 'ally' ? 1 : -1;
+      const dur = Math.max(36, Math.round(170 / speedMultiplier));
+      const returnDur = Math.max(32, Math.round(145 / speedMultiplier));
+
+      // 冲刺中途依次留 3 道半透明残影
+      for (const ratio of [0.22, 0.52, 0.8]) {
+        this.scene.time.delayedCall(Math.max(12, Math.round(dur * ratio)), () => {
+          if (!this.scene?.sys.isActive()) return;
+          this.spawnAfterimage(this.x, this.y, speedMultiplier);
+        });
+      }
+
       this.scene.tweens.add({
         targets: this,
         x: this.homeX + dx,
         y: this.homeY + dy,
+        rotation: dir * 0.14,
         duration: dur,
-        ease: 'Power2',
-        yoyo: true,
+        ease: 'Cubic.easeOut',
         onComplete: () => {
-          this.setPosition(this.homeX, this.homeY);
-          resolve();
+          this.scene.tweens.add({
+            targets: this,
+            x: this.homeX,
+            y: this.homeY,
+            rotation: 0,
+            duration: returnDur,
+            ease: 'Back.easeOut',
+            onComplete: () => {
+              this.setPosition(this.homeX, this.homeY);
+              this.setRotation(0);
+              resolve();
+            },
+          });
         },
       });
     });
   }
 
-  /** 受击闪红抖动 */
-  public playHit(speedMultiplier: number): Promise<void> {
+  /** 法术 / 控制 / 治疗施法动作：轻盈腾空聚气 + 脚底灵纹脉冲 */
+  public playCastPose(speedMultiplier: number): Promise<void> {
     return new Promise((resolve) => {
-      this.sprite.setTintFill(0xffd6d6);
-      const offset = this.side === 'enemy' ? 10 : -10;
-      const dur = Math.max(24, Math.round(120 / speedMultiplier));
+      const dur = Math.max(34, Math.round(140 / speedMultiplier));
+      const pulseColor = this.side === 'ally' ? 0xfde047 : 0xc084fc;
+      const ring = this.scene.add.ellipse(
+        this.homeX,
+        this.homeY + 34 * this.unitScale,
+        40 * this.unitScale,
+        14 * this.unitScale,
+        pulseColor,
+        0.22,
+      );
+      ring.setStrokeStyle(2.5, pulseColor, 0.95);
+      ring.setDepth(Math.max(1, this.depth - 1));
+      this.scene.tweens.add({
+        targets: ring,
+        scaleX: 2.3,
+        scaleY: 2.3,
+        alpha: 0,
+        duration: dur * 2,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ring.destroy(),
+      });
+
       this.scene.tweens.add({
         targets: this,
-        x: this.homeX + offset,
+        y: this.homeY - 12 * this.unitScale,
+        scaleX: 1.07,
+        scaleY: 1.07,
         duration: dur,
         yoyo: true,
-        ease: 'Quad.easeOut',
+        ease: 'Sine.easeOut',
         onComplete: () => {
-          this.sprite.clearTint();
           this.setPosition(this.homeX, this.homeY);
+          this.setScale(1);
           resolve();
         },
       });
     });
   }
 
-  /** 修复 #11：销毁角色时停止并移除全部循环 Tween 与长按定时器 */
+  /** 受击打击感升级：普通击退后仰；暴击/舍命/斩杀重击附加高光白闪顿帧与火花迸射 */
+  public playHit(speedMultiplier: number, heavy = false): Promise<void> {
+    return new Promise((resolve) => {
+      const dir = this.side === 'enemy' ? 1 : -1;
+      const offset = dir * (heavy ? 18 : 10);
+      const tilt = dir * (heavy ? 0.2 : 0.1);
+      const dur = Math.max(26, Math.round((heavy ? 135 : 105) / speedMultiplier));
+
+      this.sprite.setTintFill(heavy ? 0xffffff : 0xffd6d6);
+
+      // 重击迸射打击火花粒子
+      if (heavy && this.scene.textures.exists('fx_glow')) {
+        const sparks = this.scene.add.particles(this.homeX, this.homeY, 'fx_glow', {
+          speed: { min: 65, max: 190 },
+          angle: { min: 0, max: 360 },
+          scale: { start: 0.45, end: 0 },
+          alpha: { start: 1, end: 0 },
+          tint: [0xffffff, 0xfde047, 0xf97316],
+          lifespan: Math.max(120, Math.round(280 / speedMultiplier)),
+          emitting: false,
+        });
+        sparks.setDepth(1900);
+        sparks.explode(10);
+        this.scene.time.delayedCall(Math.max(150, Math.round(340 / speedMultiplier)), () => {
+          sparks.destroy();
+        });
+      }
+
+      const startKnockback = () => {
+        if (!this.scene?.sys.isActive()) {
+          resolve();
+          return;
+        }
+        this.scene.tweens.add({
+          targets: this,
+          x: this.homeX + offset,
+          rotation: tilt,
+          duration: dur,
+          yoyo: true,
+          ease: heavy ? 'Back.easeOut' : 'Quad.easeOut',
+          onComplete: () => {
+            this.sprite.clearTint();
+            this.setPosition(this.homeX, this.homeY);
+            this.setRotation(0);
+            resolve();
+          },
+        });
+      };
+
+      // 重击在低倍速下插入 35ms 街机顿帧（Hitstop），极大放大命中分量感
+      if (heavy && speedMultiplier <= 2) {
+        this.scene.time.delayedCall(35, startKnockback);
+      } else {
+        startKnockback();
+      }
+    });
+  }
+
+  /** 凯旋欢呼小跳：战斗获胜瞬间存活我方齐刷刷轻盈跳跃庆贺 */
+  public playVictoryHop(delayMs: number): void {
+    this.scene.time.delayedCall(delayMs, () => {
+      if (!this.scene?.sys.isActive() || !this.active) return;
+      this.scene.tweens.add({
+        targets: this,
+        y: this.homeY - 18 * this.unitScale,
+        duration: 165,
+        yoyo: true,
+        repeat: 1,
+        ease: 'Quad.easeOut',
+        onComplete: () => {
+          this.setPosition(this.homeX, this.homeY);
+        },
+      });
+    });
+  }
+
+  /** 修复 #11：销毁角色时停止并移除全部循环 Tween、粒子发射器与长按定时器 */
   public override destroy(fromScene?: boolean): void {
     if (this.longPressTimer) {
       this.longPressTimer.remove(false);
       this.longPressTimer = undefined;
     }
-    if (this.breatheTween) {
-      this.breatheTween.stop();
-      this.breatheTween.remove();
-      this.breatheTween = undefined;
+    for (const tw of [this.breatheTween, this.swayTween, this.shadowTween, this.chargeTween]) {
+      if (tw) {
+        tw.stop();
+        tw.remove();
+      }
     }
-    if (this.chargeTween) {
-      this.chargeTween.stop();
-      this.chargeTween.remove();
-      this.chargeTween = undefined;
+    this.breatheTween = undefined;
+    this.swayTween = undefined;
+    this.shadowTween = undefined;
+    this.chargeTween = undefined;
+    if (this.auraEmitter) {
+      this.auraEmitter.destroy();
+      this.auraEmitter = undefined;
     }
     if (this.scene?.tweens) {
-      this.scene.tweens.killTweensOf([this, this.sprite, this.chargeAura]);
+      this.scene.tweens.killTweensOf([this, this.sprite, this.footShadow, this.chargeAura]);
     }
     super.destroy(fromScene);
   }
