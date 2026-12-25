@@ -100,15 +100,28 @@ body {
   .battle-view {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(280px, 48vw, 420px);
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .battle-view > .battle-field {
+    grid-row: 2;
+    grid-column: 1;
   }
 
   .battle-view > section {
+    grid-row: 2;
+    grid-column: 2;
     max-height: none;
     min-height: 0;
     border-top: 0;
     border-left: 1px solid #c68b2c80;
     padding: 6px 8px;
+  }
+
+  .battle-hud-body {
+    height: auto !important;
+    flex: 1 1 0%;
+    min-height: 0;
   }
 }
 

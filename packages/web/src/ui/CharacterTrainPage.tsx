@@ -28,13 +28,16 @@ import {
   Shield,
   Sparkles,
   Star,
+  Wand2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import { FactionBadge, QUALITY_STYLE, QualityBadge } from '../components/FactionBadge.js';
-import { useGameStore } from '../stores/useGameStore.js';
+import { scoreEquipmentItem, useGameStore } from '../stores/useGameStore.js';
 
 type TrainTab = 'equip' | 'refine' | 'star' | 'skills';
+
+const STAT_KEYS = ['maxHp', 'maxMp', 'atk', 'def', 'spd'] as const;
 
 const STAT_LABEL: Record<string, string> = {
   maxHp: '生',
@@ -52,21 +55,40 @@ function formatStatBonus(bonus?: Partial<Record<string, number>>): string {
     .join(' ');
 }
 
+/** 计算候选装备相对角色当前同槽位已穿装备的各维属性差值，用于红绿对比标签 */
+function computeStatDeltas(
+  candidateBonus?: Partial<Record<string, number>>,
+  currentBonus?: Partial<Record<string, number>>,
+): Array<{ key: string; label: string; delta: number }> {
+  const result: Array<{ key: string; label: string; delta: number }> = [];
+  for (const key of STAT_KEYS) {
+    const nextVal = candidateBonus?.[key] ?? 0;
+    const prevVal = currentBonus?.[key] ?? 0;
+    const delta = nextVal - prevVal;
+    if (delta !== 0) {
+      result.push({ key, label: STAT_LABEL[key] ?? key, delta });
+    }
+  }
+  return result;
+}
+
 interface CharacterTrainPageProps {
   onBack: () => void;
+  backLabel?: string;
 }
 
 /**
  * 全屏独立子页面版「角色培养页」：
  * - 五槽装备采用经典【左列 5 固定槽位 · 右列独立滚动背包】双列同屏联动，点槽位秒筛、点装备秒穿；
- * - 底部固定单手操控栏（← 返回驿馆 / ‹ 上一位 / 下一位 ›），零右上角远距离 X。
+ * - 底部固定单手操控栏（← 返回主城/驿馆 / ‹ 上一位 / 下一位 ›），零右上角远距离 X。
  */
-export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
+export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: CharacterTrainPageProps) {
   const {
     gameState,
     trainUnitUid,
     openSubPage,
     doEquipItem,
+    doAutoEquipUnit,
     doUnequipSlot,
     doRefineQuality,
     doFuseDuplicateUnit,
@@ -145,33 +167,55 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
   const talentActive = isPassiveTalentUnlocked(unit.quality);
   const maxSlots = getMaxActiveSkillSlots(unit.quality);
 
+  // 四个培养页签的变强红点提示
+  const hasBetterEquip = EQUIP_SLOTS.some(({ slot }) => {
+    const curScore = scoreEquipmentItem(unit.equipment?.[slot]);
+    return equippableItems.some(
+      ({ item }) => item.equipSlot === slot && scoreEquipmentItem(item.id) > curScore,
+    );
+  });
+  const canRefineNow = Boolean(nextQualityMeta && ownedPills >= qualityMeta.pillCost);
+  const canStarUpNow = !unit.isHero && duplicateFodders.length > 0 && star < MAX_UNIT_STAR;
+  const canBreakthroughSkill = unit.skillIds
+    .filter((sid) => sid !== 'basic_attack')
+    .some((sid) => {
+      const rec = getUnitSkillMastery(unit, sid);
+      if (rec.tier >= 4) return false;
+      const meta = getSkillMasteryMeta(rec.tier);
+      return (
+        rec.proficiency >= meta.nextProficiency &&
+        gameState.gold >= meta.breakthroughGold &&
+        ownedPages >= meta.breakthroughPages
+      );
+    });
+
   return (
     <div className="app-full-h fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#efe6d2] text-[#1e1915] safe-top safe-bottom">
-      {/* 1. 顶部固定角色实时五维 + 三页签 */}
-      <header className="shrink-0 border-b border-[#3a4254] bg-[#221c18] px-3.5 py-2.5 text-[#fdf6e3] shadow">
+      {/* 1. 顶部紧凑固定角色实时五维 + 四页签（带变强红点） */}
+      <header className="shrink-0 border-b border-[#3a4254] bg-[#221c18] px-3 py-2 text-[#fdf6e3] shadow">
         <div className="mx-auto max-w-4xl">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <div
               className={`shrink-0 rounded-xl border-2 p-0.5 ${(QUALITY_STYLE[unit.quality] ?? QUALITY_STYLE.common).ringCls}`}
             >
-              <ChibiAvatar appearance={unit.appearance} size={46} />
+              <ChibiAvatar appearance={unit.appearance} size={42} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <FactionBadge faction={unit.faction} />
+              <div className="flex flex-nowrap items-center gap-1 overflow-hidden">
+                <FactionBadge faction={unit.faction} compact />
                 <QualityBadge quality={unit.quality} />
-                <span className="font-title truncate text-base text-white">{unit.name}</span>
+                <span className="font-title truncate text-sm text-white sm:text-base">{unit.name}</span>
                 {star > 0 && (
-                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/25 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-300 tabular-nums">
-                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/25 px-1 py-0.5 text-[10px] font-extrabold text-amber-300 tabular-nums">
+                    <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
                     {star}
                   </span>
                 )}
-                <span className="rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold text-[#fde047] tabular-nums">
+                <span className="shrink-0 rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#fde047] tabular-nums">
                   Lv.{unit.level}
                 </span>
               </div>
-              <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs font-bold tabular-nums">
+              <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] font-bold leading-none tabular-nums sm:text-xs">
                 <span className="text-emerald-300">生 {stats.maxHp}</span>
                 <span className="text-sky-300">气 {stats.maxMp}</span>
                 <span className="text-amber-300">攻 {stats.atk}</span>
@@ -181,11 +225,11 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-4 gap-1">
+          <div className="mt-2 grid grid-cols-4 gap-1">
             {(
               [
-                { id: 'equip', label: '装备', icon: Shield, badge: false },
-                { id: 'refine', label: `洗髓(${ownedPills})`, icon: Sparkles, badge: false },
+                { id: 'equip', label: '装备', icon: Shield, badge: hasBetterEquip },
+                { id: 'refine', label: `洗髓(${ownedPills})`, icon: Sparkles, badge: canRefineNow },
                 {
                   id: 'star',
                   label:
@@ -195,9 +239,9 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                         ? `升星★${star}`
                         : '升星',
                   icon: Star,
-                  badge: duplicateFodders.length > 0 && star < MAX_UNIT_STAR,
+                  badge: canStarUpNow,
                 },
-                { id: 'skills', label: `绝技(${ownedPages})`, icon: BookOpen, badge: false },
+                { id: 'skills', label: `绝技(${ownedPages})`, icon: BookOpen, badge: canBreakthroughSkill },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -210,7 +254,7 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                     setTrainTab(t.id);
                     setPendingBookId(null);
                   }}
-                  className={`relative inline-flex items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-2 text-[11px] font-bold transition tabular-nums sm:gap-1 sm:text-xs ${
+                  className={`relative inline-flex items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-1.5 text-[11px] font-bold transition tabular-nums sm:gap-1 sm:text-xs ${
                     active ? 'bg-[#b8332a] text-white shadow' : 'bg-[#322a24] text-[#d6cbb7]'
                   }`}
                 >
@@ -227,17 +271,36 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
       </header>
 
       {/* 2. 中央培养主体 */}
-      <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden px-3 py-3">
-        {/* === 页签 A：经典「左 5 槽位 · 右独立滚动背包」双列同屏布局 === */}
+      <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden px-3 py-2.5">
+        {/* === 页签 A：经典「左 5 槽位 · 右独立滚动背包」双列同屏布局（含一键最优穿装 + 属性差值对比） === */}
         {trainTab === 'equip' && (
           <div className="grid min-h-0 flex-1 grid-cols-12 gap-2.5">
-            {/* 左列：5 个固定装备槽位（占 5/12，绝不随背包滚动消失） */}
+            {/* 左列：一键穿最强 + 5 个固定装备槽位 */}
             <div className="col-span-5 flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5">
+              <button
+                type="button"
+                disabled={!hasBetterEquip}
+                onClick={() => doAutoEquipUnit(unit.uid)}
+                className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-xl py-1.5 text-xs font-extrabold shadow-sm transition active:scale-[0.98] ${
+                  hasBetterEquip
+                    ? 'bg-[#b8332a] text-white'
+                    : 'cursor-not-allowed border border-[#d8c8a8] bg-[#f4ecdb] text-[#8a7965]'
+                }`}
+              >
+                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                {hasBetterEquip ? '一键穿最强' : '已是最强穿戴'}
+              </button>
+
               {EQUIP_SLOTS.map(({ slot, label, statHint }) => {
                 const eqId = unit.equipment?.[slot];
                 const eqItem = eqId ? ITEMS[eqId] : null;
                 const eqStyle = eqItem ? QUALITY_STYLE[eqItem.quality ?? 'common'] : null;
                 const selected = activeSlot === slot;
+                const slotHasUpgrade = equippableItems.some(
+                  ({ item }) =>
+                    item.equipSlot === slot &&
+                    scoreEquipmentItem(item.id) > scoreEquipmentItem(eqId),
+                );
 
                 return (
                   <div
@@ -251,7 +314,7 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                         setActiveSlot(slot);
                       }
                     }}
-                    className={`cursor-pointer rounded-xl border-2 px-2.5 py-2 transition ${
+                    className={`relative cursor-pointer rounded-xl border-2 px-2.5 py-2 transition ${
                       selected
                         ? 'border-[#b8332a] bg-[#fffaf0] shadow-sm ring-2 ring-[#b8332a]/20'
                         : eqStyle
@@ -260,7 +323,14 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[11px] font-extrabold text-[#5c4f41]">{label}</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#5c4f41]">
+                        {label}
+                        {slotHasUpgrade && (
+                          <span className="rounded bg-emerald-600 px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
+                            可换强
+                          </span>
+                        )}
+                      </span>
                       {eqItem ? (
                         <button
                           type="button"
@@ -295,7 +365,7 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
               })}
             </div>
 
-            {/* 右列：可穿戴装备独立滚动列表（占 7/12） */}
+            {/* 右列：可穿戴装备独立滚动列表（附带相对身上已穿装备的红绿差值对比） */}
             <div className="col-span-7 flex min-h-0 flex-col rounded-2xl border border-[#d8c8a8] bg-[#fcf8ee] p-2.5 shadow-inner">
               <div className="mb-2 flex shrink-0 items-center justify-between gap-1 border-b border-[#e5d8bd] pb-1.5">
                 <span className="truncate text-xs font-extrabold text-[#5c3d15]">
@@ -322,13 +392,22 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                   visibleEquipItems.map(({ item, qty }) => {
                     const slotMeta = EQUIP_SLOTS.find((s) => s.slot === item.equipSlot);
                     const qStyle = QUALITY_STYLE[item.quality ?? 'common'];
-                    const alreadyWearingSame =
-                      item.equipSlot && unit.equipment?.[item.equipSlot] === item.id;
+                    const wornId = item.equipSlot ? unit.equipment?.[item.equipSlot] : undefined;
+                    const wornItem = wornId ? ITEMS[wornId] : null;
+                    const alreadyWearingSame = Boolean(wornId && wornId === item.id);
+                    const deltas = alreadyWearingSame
+                      ? []
+                      : computeStatDeltas(item.statBonus, wornItem?.statBonus);
+                    const isUpgrade =
+                      !alreadyWearingSame &&
+                      scoreEquipmentItem(item.id) > scoreEquipmentItem(wornId);
 
                     return (
                       <div
                         key={item.id}
-                        className="flex flex-col gap-1.5 rounded-xl border border-[#d8c8a8] bg-white p-2.5 shadow-sm"
+                        className={`flex flex-col gap-1.5 rounded-xl border bg-white p-2.5 shadow-sm ${
+                          isUpgrade ? 'border-emerald-400/80' : 'border-[#d8c8a8]'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-1.5">
                           <div className="min-w-0">
@@ -339,10 +418,32 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                               <span className={`truncate text-xs font-extrabold ${qStyle.textCls}`}>
                                 {item.name}
                               </span>
+                              {isUpgrade && (
+                                <span className="rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-extrabold leading-none text-emerald-800">
+                                  更强
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 text-[11px] font-bold text-[#4a3e33] tabular-nums">
                               {formatStatBonus(item.statBonus)}
                             </div>
+                            {deltas.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1 tabular-nums">
+                                {deltas.map((d) => (
+                                  <span
+                                    key={d.key}
+                                    className={`rounded px-1 py-0.5 text-[10px] font-extrabold leading-none ${
+                                      d.delta > 0
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-rose-50 text-rose-700'
+                                    }`}
+                                  >
+                                    {d.label}
+                                    {d.delta > 0 ? `+${d.delta}↑` : `${d.delta}↓`}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                           <span className="shrink-0 rounded bg-[#f4ecdb] px-1.5 py-0.5 text-[10px] font-extrabold text-[#6e5c4a] tabular-nums">
                             ×{qty}
@@ -350,11 +451,11 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                         </div>
                         <button
                           type="button"
-                          disabled={Boolean(alreadyWearingSame)}
+                          disabled={alreadyWearingSame}
                           onClick={() => doEquipItem(unit.uid, item.id)}
                           className="w-full rounded-lg bg-[#2a6f4e] py-1.5 text-xs font-bold text-white active:scale-[0.98] disabled:bg-[#c8beae] disabled:text-[#6d6256]"
                         >
-                          {alreadyWearingSame ? '已穿戴同款' : '一键穿戴'}
+                          {alreadyWearingSame ? '已穿戴同款' : wornItem ? '替换穿戴' : '一键穿戴'}
                         </button>
                       </div>
                     );
@@ -830,7 +931,7 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
             className="inline-flex items-center gap-1 rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-3.5 py-2 text-xs font-extrabold text-[#3d3227] active:scale-95 sm:text-sm"
           >
             <ArrowLeft className="h-4 w-4" />
-            返回驿馆
+            {backLabel}
           </button>
 
           {sortedRoster.length > 1 && (

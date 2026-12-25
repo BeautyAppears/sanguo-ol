@@ -8,7 +8,7 @@ import {
   type RegionId,
 } from '@sanguo/core';
 import { ArrowLeft, Compass, Lock, MapPin, ScrollText, Sparkles, Store } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useGameStore } from '../stores/useGameStore.js';
 
 interface WorldMapPageProps {
@@ -17,22 +17,12 @@ interface WorldMapPageProps {
 }
 
 /**
- * 全屏独立子页面版《三国九州世界大地图》（完整连通一～九章全部 9 座真实城池）：
- * 1.黑风山麓 → 2.小沛城 → 3.虎牢关 → 4.许昌城 → 5.官渡古营 → 6.赤壁古渡 → 7.荆襄古郡 → 8.五丈原 → 9.九天玄女宫
+ * 全屏一屏零滚动版《三国九州世界大地图》（完整连通一～九章全部 9 座真实城池）：
+ * 取消横向滚动，采用 S 形一屏全景排布，手机竖屏与桌面宽屏均一眼直览全部 9 城、随点即达。
  */
 export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProps) {
   const { gameState, doSwitchRegion } = useGameStore();
   const [focusId, setFocusId] = useState<RegionId>(gameState?.currentRegionId ?? 'heifeng');
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || !gameState) return;
-    const region = REGIONS.find((r) => r.id === (gameState.currentRegionId ?? 'heifeng'));
-    if (!region) return;
-    const targetLeft = Math.max(0, (el.scrollWidth * region.mapX) / 100 - el.clientWidth / 2);
-    el.scrollTo({ left: targetLeft, behavior: 'auto' });
-  }, [gameState?.currentRegionId]);
 
   if (!gameState) return null;
 
@@ -53,11 +43,11 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
   const wm = gameState.wanderingMerchant;
   const wmAtFocus = Boolean(wm && wm.regionId === focusedRegion.id);
 
-  // 动态根据 9 座城池坐标生成完整官道连线（1->8 人间官道，8->9 星河仙桥）
+  // 动态根据 9 座城池坐标生成完整 S 形官道连线（1->8 人间官道，8->9 星河仙桥）
   const mortalPath = REGIONS.slice(0, 8)
     .map((r, i) => `${i === 0 ? 'M' : 'L'} ${r.mapX} ${r.mapY}`)
     .join(' ');
-  const celestialBridge = `M ${REGIONS[7].mapX} ${REGIONS[7].mapY} Q 54 88, ${REGIONS[8].mapX} ${REGIONS[8].mapY}`;
+  const celestialBridge = `M ${REGIONS[7].mapX} ${REGIONS[7].mapY} Q 65 86, ${REGIONS[8].mapX} ${REGIONS[8].mapY}`;
 
   const handleTravel = (goShop = false) => {
     if (!focusedUnlocked) {
@@ -75,33 +65,30 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
 
   return (
     <div className="app-full-h fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#131822] text-[#f8f4ec] safe-top safe-bottom">
-      <header className="shrink-0 border-b border-[#c68b2c]/40 bg-[#151a26] px-4 py-2.5">
+      <header className="shrink-0 border-b border-[#c68b2c]/40 bg-[#151a26] px-3.5 py-2.5">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <Compass className="h-5 w-5 shrink-0 text-[#f4d58d]" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Compass className="h-4 w-4 shrink-0 text-[#f4d58d]" />
             <h2 className="font-title truncate text-base text-[#fdf6e3] sm:text-lg">
-              三国九州 · 九章世界大地图
+              三国九州 · 九州舆图
             </h2>
           </div>
-          <span className="shrink-0 text-xs text-[#b8c4d8]">一～九章全连通 · 左右滑动</span>
+          <span className="shrink-0 text-xs text-[#b8c4d8]">一～九章一屏全览</span>
         </div>
       </header>
 
-      {/* 古风手绘九州舆图画布 */}
-      <div
-        ref={scrollerRef}
-        className="flex flex-1 min-h-0 items-center overflow-x-auto overflow-y-auto bg-[#0f141e] p-3 sm:justify-center sm:p-4"
-      >
-        <div className="relative h-[360px] w-[640px] shrink-0 overflow-hidden rounded-2xl border-2 border-[#c68b2c]/65 bg-[#1b2230] shadow-2xl sm:h-[450px] sm:w-[800px]">
+      {/* 一屏零滚动古风手绘九州舆图画布（手机与桌面端均 100% 自适应铺满，免左右拖动） */}
+      <div className="flex flex-1 min-h-0 items-center justify-center overflow-hidden bg-[#0f141e] p-2.5 sm:p-4">
+        <div className="relative h-full w-full max-w-3xl overflow-hidden rounded-2xl border-2 border-[#c68b2c]/65 bg-[#1b2230] shadow-2xl">
           <img
             src="/assets/world_map.webp"
             alt="三国九州古风世界舆图"
-            className="block h-full w-full select-none object-cover"
+            className="block h-full w-full select-none object-cover object-center"
             draggable={false}
           />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-black/15" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-black/10 to-black/20" />
 
-          {/* 完整一～九章官道与星河玉桥连线 */}
+          {/* 完整一～九章 S 形官道与星河玉桥连线 */}
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
@@ -111,21 +98,21 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
               d={mortalPath}
               fill="none"
               stroke="#fde047"
-              strokeWidth="0.68"
-              strokeDasharray="1.8 1.2"
-              strokeOpacity="0.92"
+              strokeWidth="0.85"
+              strokeDasharray="2 1.4"
+              strokeOpacity="0.9"
             />
             <path
               d={celestialBridge}
               fill="none"
               stroke="#7dd3fc"
-              strokeWidth="0.7"
-              strokeDasharray="1.5 1.3"
-              strokeOpacity="0.9"
+              strokeWidth="0.9"
+              strokeDasharray="1.6 1.3"
+              strokeOpacity="0.95"
             />
           </svg>
 
-          {/* 全部 9 座真实可交互城池节点（第一章～第九章终章） */}
+          {/* 全部 9 座真实可交互城池节点（第一章～第九章终章，S 形错落互不遮挡） */}
           {REGIONS.map((region) => {
             const unlocked = isRegionUnlocked(gameState, region.id);
             const isHere = gameState.currentRegionId === region.id;
@@ -144,26 +131,26 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
                 type="button"
                 onClick={() => setFocusId(region.id)}
                 style={{ left: `${region.mapX}%`, top: `${region.mapY}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 focus:outline-none"
+                className="absolute -translate-x-1/2 -translate-y-1/2 focus:outline-none active:scale-95"
               >
                 <div className="relative flex flex-col items-center">
                   {(hasMerchant || readyQuests > 0) && (
-                    <div className="mb-0.5 flex items-center gap-1">
+                    <div className="mb-0.5 flex items-center gap-0.5">
                       {hasMerchant && (
-                        <span className="animate-bounce rounded-full border border-amber-300 bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
-                          💰游商
+                        <span className="animate-bounce rounded-full border border-amber-300 bg-amber-500 px-1 py-0.5 text-[9px] font-extrabold leading-none text-slate-950 shadow">
+                          游商
                         </span>
                       )}
                       {readyQuests > 0 && (
-                        <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow">
-                          📜{readyQuests}
+                        <span className="rounded-full bg-rose-600 px-1 py-0.5 text-[9px] font-extrabold leading-none text-white shadow">
+                          悬赏{readyQuests}
                         </span>
                       )}
                     </div>
                   )}
 
                   <div
-                    className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold shadow-lg transition ${
+                    className={`flex h-7 w-7 items-center justify-center rounded-full border-2 text-xs font-extrabold shadow-lg transition sm:h-8 sm:w-8 ${
                       isFocused
                         ? 'scale-115 border-[#fde047] bg-[#b8332a] text-white ring-4 ring-amber-400/45'
                         : isHere
@@ -186,12 +173,12 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
                         region.order
                       )
                     ) : (
-                      <Lock className="h-3.5 w-3.5" />
+                      <Lock className="h-3 w-3" />
                     )}
                   </div>
 
                   <span
-                    className={`mt-0.5 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-extrabold leading-none shadow ${
+                    className={`mt-0.5 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-extrabold leading-none shadow sm:text-[11px] ${
                       isFocused
                         ? 'border-[#fde047] bg-[#b8332a] text-white'
                         : isFinale
@@ -210,50 +197,59 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
         </div>
       </div>
 
-      {/* 底部选中城池名片 + 单手返回与前往 */}
-      <footer className="shrink-0 border-t-2 border-[#c68b2c]/55 bg-[#f6f0e2] px-3.5 py-3 text-[#1e1915] shadow-2xl">
-        <div className="mx-auto max-w-4xl space-y-2.5">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-[#b8332a] px-1.5 py-0.5 text-xs font-extrabold text-white">
-                第 {focusedRegion.order} 章
-              </span>
-              <h3 className="font-title text-base text-[#1e1915] sm:text-lg">{focusedRegion.name}</h3>
-              <span className="rounded bg-[#2b221c] px-2 py-0.5 text-xs font-bold text-[#f4d58d]">
-                {focusedRegion.levelRange}
-              </span>
-              <span className="text-xs font-bold text-[#2a6f4e] tabular-nums">
-                主线 {focusedCleared}/{focusedStages.length}
-              </span>
-              {focusedReadyQuests > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800">
-                  <ScrollText className="h-3 w-3" />
-                  可领支线 {focusedReadyQuests}
+      {/* 底部固定高度城池名片（锁死高度，切换 1~9 章、未解锁城或游商城时上方舆图 0px 抖动） */}
+      <footer className="h-[192px] shrink-0 border-t-2 border-[#c68b2c]/55 bg-[#f6f0e2] px-3.5 py-2.5 text-[#1e1915] shadow-2xl sm:h-[176px]">
+        <div className="mx-auto flex h-full max-w-4xl flex-col justify-between gap-2">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="flex flex-nowrap items-center justify-between gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 rounded bg-[#b8332a] px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                  第{focusedRegion.order}章
                 </span>
-              )}
+                <h3 className="font-title truncate text-base text-[#1e1915]">
+                  {focusedRegion.name}
+                </h3>
+                <span className="shrink-0 rounded bg-[#2b221c] px-1.5 py-0.5 text-[11px] font-bold text-[#f4d58d] tabular-nums">
+                  {focusedRegion.levelRange}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <span className="text-xs font-bold text-[#2a6f4e] tabular-nums">
+                  {focusedCleared}/{focusedStages.length}关
+                </span>
+                {focusedReadyQuests > 0 && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                    <ScrollText className="h-3 w-3" />
+                    {focusedReadyQuests}
+                  </span>
+                )}
+              </div>
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-[#4a3e33]">{focusedRegion.description}</p>
-            <p className="mt-0.5 text-xs font-semibold text-[#7a542e]">
-              特产与商铺：{focusedRegion.specialty}
+
+            <p className="mt-1 line-clamp-2 text-xs leading-snug text-[#4a3e33]">
+              {focusedRegion.description}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-[#7a542e]">
+              特产：{focusedRegion.specialty}
             </p>
             {!focusedUnlocked && unlockHintStageName && (
-              <p className="mt-1 text-xs font-bold text-rose-700">
-                解锁条件：先攻破上一章守关关卡【{unlockHintStageName}】
+              <p className="mt-0.5 truncate text-[11px] font-bold text-rose-700">
+                解锁条件：先攻破【{unlockHintStageName}】
               </p>
             )}
             {wmAtFocus && wm && (
-              <div className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
-                <Sparkles className="h-3.5 w-3.5" />
-                奇遇游商【{wm.name}】正在本城摆摊（剩 {wm.remainingBattles} 战）！
-              </div>
+              <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-900">
+                <Sparkles className="h-3 w-3 shrink-0 text-amber-600" />
+                游商【{wm.name}】正在本城摆摊（余 {wm.remainingBattles} 战）
+              </p>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center justify-center gap-1 rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-4 py-2.5 text-sm font-bold text-[#3d3227] active:scale-95"
+              className="inline-flex items-center justify-center gap-1 rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-3.5 py-2 text-sm font-bold text-[#3d3227] active:scale-95"
             >
               <ArrowLeft className="h-4 w-4" />
               返回
@@ -262,7 +258,7 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
               <button
                 type="button"
                 onClick={() => handleTravel(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 px-3 py-2.5 text-sm font-bold text-white shadow active:scale-95"
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 px-3 py-2 text-sm font-bold text-white shadow active:scale-95"
               >
                 <Store className="h-4 w-4" />
                 直奔游商扫货
@@ -272,7 +268,7 @@ export function WorldMapPage({ onBack, onOpenShopAfterTravel }: WorldMapPageProp
               type="button"
               disabled={!focusedUnlocked}
               onClick={() => handleTravel(false)}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold shadow active:scale-95 ${
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold shadow active:scale-95 ${
                 focusedUnlocked
                   ? 'bg-[#b8332a] text-white'
                   : 'cursor-not-allowed bg-[#c8beae] text-[#6d6256]'

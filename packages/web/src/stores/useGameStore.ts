@@ -17,6 +17,7 @@ import {
   createNewGameState,
   createTowerBattle,
   dismissFollower,
+  EQUIP_SLOTS,
   equipItemOnUnit,
   executeBattleCommand,
   exportSaveJson,
@@ -26,6 +27,8 @@ import {
   getStageDef,
   hasCriticallyInjuredParty,
   importSaveJson,
+  isEquipmentItem,
+  ITEMS,
   learnSkillBook,
   markStorySeen,
   movePartyMember,
@@ -54,9 +57,24 @@ import { AUTO_SAVE_SLOT, storageAdapter } from '../adapters/localAdapters.js';
 import { battleBus } from '../game/eventBus.js';
 
 export type MainScreen = 'title' | 'town' | 'battle';
-export type TownTab = 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
-export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train';
+export type TownTab = 'home' | 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
+export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds';
 export type SaveHealthStatus = 'saved' | 'failed' | 'conflict';
+
+/** 评估单件五槽装备的综合战力分，用于「一键最优穿装」与培养红点提示 */
+export function scoreEquipmentItem(itemId?: string | null): number {
+  if (!itemId) return 0;
+  const item = ITEMS[itemId];
+  const b = item?.statBonus;
+  if (!b) return 0;
+  return (
+    (b.maxHp ?? 0) * 0.25 +
+    (b.maxMp ?? 0) * 0.2 +
+    (b.atk ?? 0) * 2.2 +
+    (b.def ?? 0) * 2.0 +
+    (b.spd ?? 0) * 2.5
+  );
+}
 
 export interface BattleSummaryModal {
   outcome: 'victory' | 'defeat';
@@ -137,6 +155,7 @@ interface GameStore {
   doFuseDuplicateUnit: (targetUid: string, fodderUid: string) => void;
   doDismissFollower: (uid: string) => void;
   doEquipItem: (uid: string, itemId: string) => void;
+  doAutoEquipUnit: (uid: string) => void;
   doUnequipSlot: (uid: string, slot: EquipSlot) => void;
   doRefineQuality: (uid: string) => void;
   doLearnSkillBook: (uid: string, itemId: string, replaceSkillId?: string) => void;
@@ -429,7 +448,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
   return {
     screen: 'title',
-    townTab: 'stages',
+    townTab: 'home',
     townSubPage: 'none',
     trainUnitUid: null,
     gameState: null,
@@ -473,7 +492,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         gameState: fresh,
         screen: 'town',
-        townTab: 'stages',
+        townTab: 'home',
         activeStoryId: 'prologue_mentor',
         battle: null,
         syncedBattleId: null,
@@ -500,7 +519,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         gameState: loaded,
         screen: 'town',
-        townTab: 'stages',
+        townTab: 'home',
         activeStoryId: nextStory,
         battle: null,
         syncedBattleId: null,
@@ -564,7 +583,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         set({
           gameState: imported,
           screen: 'town',
-          townTab: 'stages',
+          townTab: 'home',
           activeStoryId: nextStory,
           battle: null,
           syncedBattleId: null,
@@ -759,6 +778,52 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ gameState: res.state });
       if (persistAutoSave(res.state)) {
         get().notify(res.message, 'success');
+      }
+    },
+
+    doAutoEquipUnit: (uid) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      let cur = gs;
+      let changedCount = 0;
+
+      for (const { slot } of EQUIP_SLOTS) {
+        const unit = cur.roster.find((u) => u.uid === uid);
+        if (!unit) break;
+        const currentId = unit.equipment?.[slot];
+        let bestId: string | null = null;
+        let bestScore = scoreEquipmentItem(currentId);
+
+        for (const [itemId, qty] of Object.entries(cur.inventory)) {
+          if (qty <= 0 || itemId === currentId) continue;
+          const def = ITEMS[itemId];
+          if (!def || !isEquipmentItem(def) || def.equipSlot !== slot) continue;
+          const score = scoreEquipmentItem(itemId);
+          if (score > bestScore) {
+            bestScore = score;
+            bestId = itemId;
+          }
+        }
+
+        if (bestId) {
+          const res = equipItemOnUnit(cur, uid, bestId);
+          const updatedUnit = res.state.roster.find((u) => u.uid === uid);
+          if (updatedUnit?.equipment?.[slot] === bestId) {
+            cur = res.state;
+            changedCount += 1;
+          }
+        }
+      }
+
+      if (changedCount === 0) {
+        get().notify('当前五槽已是背包内的最优装备搭配！', 'info');
+        return;
+      }
+
+      const targetName = cur.roster.find((u) => u.uid === uid)?.name ?? '角色';
+      set({ gameState: cur });
+      if (persistAutoSave(cur)) {
+        get().notify(`已为【${targetName}】一键换上 ${changedCount} 件更强装备！`, 'success');
       }
     },
 

@@ -1,10 +1,41 @@
 import type { Faction, QualityTier, StatusType } from '@sanguo/core';
 
-const FACTION_META: Record<Faction, { label: string; cls: string }> = {
-  wei: { label: '魏', cls: 'bg-[#1d4e89] text-white' },
-  shu: { label: '蜀', cls: 'bg-[#2a6f4e] text-white' },
-  wu: { label: '吴', cls: 'bg-[#b8332a] text-white' },
-  qun: { label: '群', cls: 'bg-[#6b3fa0] text-white' },
+export const FACTION_STYLE: Record<
+  Faction,
+  { label: string; fullName: string; cls: string; borderLeftCls: string; pillActiveCls: string; textCls: string }
+> = {
+  wei: {
+    label: '魏',
+    fullName: '魏国',
+    cls: 'bg-[#1d4e89] text-white',
+    borderLeftCls: 'border-l-[#1d4e89]',
+    pillActiveCls: 'border-[#1d4e89] bg-[#1d4e89] text-white',
+    textCls: 'text-[#1d4e89]',
+  },
+  shu: {
+    label: '蜀',
+    fullName: '蜀汉',
+    cls: 'bg-[#2a6f4e] text-white',
+    borderLeftCls: 'border-l-[#2a6f4e]',
+    pillActiveCls: 'border-[#2a6f4e] bg-[#2a6f4e] text-white',
+    textCls: 'text-[#2a6f4e]',
+  },
+  wu: {
+    label: '吴',
+    fullName: '东吴',
+    cls: 'bg-[#b8332a] text-white',
+    borderLeftCls: 'border-l-[#b8332a]',
+    pillActiveCls: 'border-[#b8332a] bg-[#b8332a] text-white',
+    textCls: 'text-[#b8332a]',
+  },
+  qun: {
+    label: '群',
+    fullName: '群雄',
+    cls: 'bg-[#6b3fa0] text-white',
+    borderLeftCls: 'border-l-[#6b3fa0]',
+    pillActiveCls: 'border-[#6b3fa0] bg-[#6b3fa0] text-white',
+    textCls: 'text-[#6b3fa0]',
+  },
 };
 
 export function FactionBadge({
@@ -14,7 +45,7 @@ export function FactionBadge({
   faction: Faction;
   compact?: boolean;
 }) {
-  const meta = FACTION_META[faction];
+  const meta = FACTION_STYLE[faction];
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center rounded font-bold leading-none ${

@@ -1,5 +1,6 @@
 import {
   ALL_STAGES,
+  computeUnitStatsInGame,
   getQuestProgress,
   getRegionDef,
   getSideQuestsByRegion,
@@ -21,7 +22,6 @@ import {
   Gift,
   HeartPulse,
   Lock,
-  MapPin,
   ScrollText,
   ShieldAlert,
   Sparkles,
@@ -51,8 +51,8 @@ export function StageSelectPanel() {
     startStageBattle,
     doClaimSideQuest,
     doSwitchRegion,
+    doRestAtTavern,
     openSubPage,
-    setTownTab,
   } = useGameStore();
   const [subTab, setSubTab] = useState<RegionSubTab>('main');
 
@@ -67,14 +67,122 @@ export function StageSelectPanel() {
 
   // 同步初始化为当前城池最新推进关卡（彻底告别首帧停在第一关）
   const [selectedStageId, setSelectedStageId] = useState<string>(latestStageId);
+  const [noticeIdx, setNoticeIdx] = useState(0);
 
   useEffect(() => {
     setSelectedStageId(latestStageId);
   }, [latestStageId]);
 
+  const currentRegion = getRegionDef(activeRegionId);
+  const currentRegionCleared = Boolean(
+    gameState && regionStages.every((s) => gameState.clearedStageIds.includes(s.id)),
+  );
+  const nextRegion = gameState
+    ? REGIONS.find(
+        (r) => r.order === currentRegion.order + 1 && isRegionUnlocked(gameState, r.id),
+      )
+    : undefined;
+  const partyInjured = Boolean(gameState && hasCriticallyInjuredParty(gameState));
+  const partyNeedsRest = Boolean(
+    gameState &&
+      !partyInjured &&
+      gameState.partyIds.some((uid) => {
+        const u = gameState.roster.find((r) => r.uid === uid);
+        if (!u) return false;
+        const st = computeUnitStatsInGame(gameState, u);
+        return u.hp < st.maxHp * 0.85 || u.mp < st.maxMp * 0.7;
+      }),
+  );
+  const wm = gameState?.wanderingMerchant;
+  const wmHere = Boolean(wm && wm.regionId === activeRegionId);
+  const wmElsewhere = Boolean(wm && wm.regionId !== activeRegionId);
+
+  // 将所有顶部提醒收拢进同一条短文案通知队列（8~10字零省略号，多条自动轮播）
+  const noticeItems = useMemo(() => {
+    const list: Array<{
+      id: string;
+      tone: 'rose' | 'emerald' | 'amber';
+      icon: 'heart' | 'arrow' | 'spark';
+      text: string;
+      btnLabel: string;
+      onClick: () => void;
+    }> = [];
+    if (partyInjured) {
+      list.push({
+        id: 'injured',
+        tone: 'rose',
+        icon: 'heart',
+        text: '全队重伤(1血)',
+        btnLabel: '一键休整',
+        onClick: () => doRestAtTavern(),
+      });
+    } else if (partyNeedsRest) {
+      list.push({
+        id: 'needs_rest',
+        tone: 'emerald',
+        icon: 'heart',
+        text: '队伍血气有损',
+        btnLabel: '休整',
+        onClick: () => doRestAtTavern(),
+      });
+    }
+    if (currentRegionCleared && nextRegion) {
+      list.push({
+        id: 'next_region',
+        tone: 'emerald',
+        icon: 'arrow',
+        text: `已开放·${nextRegion.name}`,
+        btnLabel: '前往新章',
+        onClick: () => doSwitchRegion(nextRegion.id),
+      });
+    }
+    if (wmHere && wm) {
+      list.push({
+        id: 'wm_here',
+        tone: 'amber',
+        icon: 'spark',
+        text: `云游奇商在本城(余${wm.remainingBattles}战)`,
+        btnLabel: '去扫货',
+        onClick: () => setSubTab('shop'),
+      });
+    } else if (wmElsewhere && wm) {
+      list.push({
+        id: 'wm_other',
+        tone: 'amber',
+        icon: 'spark',
+        text: `奇商现身·${getRegionDef(wm.regionId).name}`,
+        btnLabel: '直飞扫货',
+        onClick: () => {
+          doSwitchRegion(wm.regionId);
+          setSubTab('shop');
+        },
+      });
+    }
+    return list;
+  }, [
+    partyInjured,
+    partyNeedsRest,
+    currentRegionCleared,
+    nextRegion,
+    wmHere,
+    wmElsewhere,
+    wm,
+    doRestAtTavern,
+    doSwitchRegion,
+  ]);
+
+  // 多条通知时每 3.5 秒自动轮播（重伤态锁定首条防止漏看）
+  useEffect(() => {
+    setNoticeIdx(0);
+    if (noticeItems.length <= 1 || partyInjured) return;
+    const timer = window.setInterval(() => {
+      setNoticeIdx((i) => (i + 1) % noticeItems.length);
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [noticeItems.length, partyInjured]);
+
   if (!gameState) return null;
 
-  const currentRegion = getRegionDef(activeRegionId);
   const selectedStage =
     regionStages.find((s) => s.id === selectedStageId) ?? regionStages[0] ?? ALL_STAGES[0];
   const selectedUnlocked = isStageUnlocked(gameState, selectedStage.id);
@@ -92,140 +200,113 @@ export function StageSelectPanel() {
     return aUnlocked ? b.order - a.order : a.order - b.order;
   });
 
-  // 检测是否已打通本城并解锁了下一座新城池，方便一键移师继续推主线
-  const currentRegionCleared = regionStages.every((s) =>
-    gameState.clearedStageIds.includes(s.id),
-  );
-  const nextRegion = REGIONS.find(
-    (r) => r.order === currentRegion.order + 1 && isRegionUnlocked(gameState, r.id),
-  );
-
   const readyQuestsInRegion = regionQuests.filter(
     (q) => getQuestProgress(gameState, q).ready,
   ).length;
-  const partyInjured = hasCriticallyInjuredParty(gameState);
-
-  const wm = gameState.wanderingMerchant;
-  const wmHere = Boolean(wm && wm.regionId === activeRegionId);
-  const wmElsewhere = Boolean(wm && wm.regionId !== activeRegionId);
+  const activeNotice = noticeItems[noticeIdx % Math.max(1, noticeItems.length)] ?? null;
 
   return (
     <div className="space-y-2.5">
-      {/* 1. 紧凑当前城池横幅 + 爬塔 & 世界大地图入口 */}
+      {/* 1. 干净通栏章回卡：去掉左上角被挤压截断的地理位置，全宽完整呈现章回名 + 单条轮播公告 */}
       <section className="relative overflow-hidden rounded-2xl border-2 border-[#c68b2c]/70 bg-[#1a2232] text-[#f8f4ec] shadow-md">
         <img
           src="/assets/world_map.webp"
           alt=""
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-30"
         />
-        <div className="relative bg-gradient-to-r from-[#141923]/92 via-[#141923]/78 to-[#141923]/88 px-3 py-2.5">
+        <div className="relative bg-gradient-to-r from-[#141923]/92 via-[#141923]/82 to-[#141923]/88 px-3 py-2.5">
+          {/* 第一行：通栏完整展示章回标题（绝不被按钮挤压出省略号） */}
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <MapPin className="h-4 w-4 shrink-0 text-[#f4d58d]" />
-                <h2 className="font-title truncate text-base text-[#fdf6e3] sm:text-lg">
-                  {currentRegion.name}
-                </h2>
-                <span className="rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold text-[#fde047] tabular-nums">
-                  {currentRegion.levelRange}
-                </span>
-                <span className="text-[11px] text-[#cbd5e1] tabular-nums">
-                  {gameState.clearedStageIds.length}/{ALL_STAGES.length}关
-                </span>
-              </div>
-              <p className="mt-0.5 truncate text-[11px] text-[#d6dce8]">
-                {currentRegion.subtitle} · {currentRegion.specialty}
-              </p>
-            </div>
+            <h2 className="font-title text-sm text-[#fdf6e3] sm:text-base">
+              {currentRegion.subtitle}
+            </h2>
+            <span className="shrink-0 whitespace-nowrap rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#fde047] tabular-nums">
+              {currentRegion.levelRange}
+            </span>
+          </div>
 
+          {/* 第二行：破关进度 + 紧凑换城/爬塔快捷按钮 */}
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[#cbd5e1] tabular-nums">
+              已破 {gameState.clearedStageIds.length}/{ALL_STAGES.length} 关
+            </span>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => openSubPage('tower')}
-                className="inline-flex items-center gap-1 rounded-xl border border-amber-400/70 bg-[#273147] px-2.5 py-1.5 text-xs font-extrabold text-[#fde047] shadow active:scale-95 tabular-nums"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/60 bg-[#273147] px-2 py-1 text-[11px] font-extrabold text-[#fde047] active:scale-95 tabular-nums"
               >
-                <Trophy className="h-3.5 w-3.5" />
+                <Trophy className="h-3 w-3 shrink-0" />
                 爬塔{gameState.tower?.highestFloor ? `·${gameState.tower.highestFloor}` : ''}
               </button>
               <button
                 type="button"
                 onClick={() => openSubPage('worldMap')}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#fde047]/70 bg-[#b8332a] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-md active:scale-95"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#fde047]/60 bg-[#b8332a] px-2 py-1 text-[11px] font-extrabold text-white active:scale-95"
               >
-                <Compass className="h-3.5 w-3.5 text-[#fde047]" />
-                世界地图
+                <Compass className="h-3 w-3 shrink-0 text-[#fde047]" />
+                换城
               </button>
             </div>
           </div>
 
-          {/* 若战败重伤未休整，顶部友好提示直达驿馆 */}
-          {partyInjured && (
-            <button
-              type="button"
-              onClick={() => setTownTab('tavern')}
-              className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border border-rose-400/80 bg-rose-900/75 px-3 py-1.5 text-left text-xs font-bold text-rose-100 active:scale-[0.99]"
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <HeartPulse className="h-4 w-4 shrink-0 text-rose-300" />
-                出战全队尚处重伤状态（1血），出征前请先回驿馆免费休整！
-              </span>
-              <span className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-extrabold text-rose-800">
-                去驿馆休整
-              </span>
-            </button>
-          )}
+          {/* 单行精简通知轮播条（每条 8~10 字零省略号，多条自动平滑轮播） */}
+          {activeNotice && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={activeNotice.onClick}
+                className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs font-bold transition active:scale-[0.99] ${
+                  activeNotice.tone === 'rose'
+                    ? 'border-rose-400/80 bg-rose-900/80 text-rose-50'
+                    : activeNotice.tone === 'amber'
+                      ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                      : 'border-emerald-400/65 bg-emerald-950/75 text-emerald-100'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 whitespace-nowrap">
+                  {activeNotice.icon === 'heart' ? (
+                    <HeartPulse
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        activeNotice.tone === 'rose' ? 'animate-pulse text-rose-300' : 'text-emerald-300'
+                      }`}
+                    />
+                  ) : activeNotice.icon === 'spark' ? (
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : (
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  )}
+                  <span>{activeNotice.text}</span>
+                </span>
+                <span
+                  className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${
+                    activeNotice.tone === 'rose'
+                      ? 'bg-white text-rose-800'
+                      : activeNotice.tone === 'amber'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-emerald-400 text-slate-950'
+                  }`}
+                >
+                  {activeNotice.btnLabel}
+                </span>
+              </button>
 
-          {/* 本城已破关且下一城已开放时，一键移师推进主线 */}
-          {currentRegionCleared && nextRegion && !partyInjured && (
-            <button
-              type="button"
-              onClick={() => doSwitchRegion(nextRegion.id)}
-              className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-400/70 bg-emerald-900/65 px-3 py-1.5 text-left text-xs font-bold text-emerald-100 active:scale-[0.99]"
-            >
-              <span className="truncate">
-                ✨ 本城已全破！新城池【{nextRegion.name}（{nextRegion.levelRange}）】已开放！
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-400 px-2 py-0.5 text-[11px] font-extrabold text-slate-950">
-                前往主线
-                <ArrowRight className="h-3 w-3" />
-              </span>
-            </button>
-          )}
-
-          {/* 随机云游商人奇遇条 */}
-          {wmHere && wm && (
-            <button
-              type="button"
-              onClick={() => setSubTab('shop')}
-              className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-400/80 bg-amber-500/20 px-3 py-1.5 text-left text-xs font-bold text-amber-200 active:scale-[0.99]"
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                奇遇！【{wm.name}】正于本城特惠摆摊（余 {wm.remainingBattles} 战）
-              </span>
-              <span className="shrink-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-extrabold text-slate-950">
-                立即扫货
-              </span>
-            </button>
-          )}
-
-          {wmElsewhere && wm && (
-            <button
-              type="button"
-              onClick={() => {
-                doSwitchRegion(wm.regionId);
-                setSubTab('shop');
-              }}
-              className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-950/50 px-3 py-1.5 text-left text-xs font-bold text-amber-200 active:scale-[0.99]"
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                江湖传闻：云游奇商【{wm.name}】现身【{getRegionDef(wm.regionId).name}】！
-              </span>
-              <span className="shrink-0 rounded bg-amber-500/90 px-2 py-0.5 text-[11px] font-extrabold text-slate-950">
-                直飞扫货
-              </span>
-            </button>
+              {noticeItems.length > 1 && (
+                <div className="flex shrink-0 flex-col gap-1">
+                  {noticeItems.map((it, i) => (
+                    <button
+                      key={it.id}
+                      type="button"
+                      aria-label={`切换到第${i + 1}条通知`}
+                      onClick={() => setNoticeIdx(i)}
+                      className={`h-1.5 w-1.5 rounded-full transition ${
+                        i === noticeIdx % noticeItems.length ? 'bg-[#fde047]' : 'bg-white/30'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </section>
@@ -412,15 +493,15 @@ export function StageSelectPanel() {
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#2a6f4e]" />
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#6e5c4a] tabular-nums">
-                      <span>Lv.{stage.recommendedLevel}</span>
-                      <span>·</span>
-                      <span className="truncate">{stage.subtitle}</span>
+                    <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#6e5c4a] tabular-nums">
+                      <span className="shrink-0">Lv.{stage.recommendedLevel}</span>
+                      <span className="shrink-0">·</span>
+                      <span className="min-w-0 leading-snug">{stage.subtitle}</span>
                     </div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <div className="flex -space-x-2">
+                    <div className="hidden -space-x-2 sm:flex">
                       {previewEnemies.map((tplId) => (
                         <div
                           key={tplId}

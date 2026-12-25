@@ -1,9 +1,11 @@
 import {
+  ALL_STAGES,
   calculateCaptureChance,
   getBattleItemEffect,
   getEffectiveSkillDef,
   getSkillDef,
   getSkillMasteryMeta,
+  isStageUnlocked,
   ITEMS,
   type BattleUnit,
   type ItemDef,
@@ -11,11 +13,14 @@ import {
 } from '@sanguo/core';
 import {
   AlertOctagon,
+  ArrowRight,
   Bot,
   FastForward,
   Flag,
   Heart,
+  Info,
   Repeat,
+  RotateCcw,
   ScrollText,
   Shield,
   Sparkles,
@@ -68,6 +73,7 @@ function summarizeSkillBrief(sk: SkillDef): string {
 
 export function BattleView() {
   const {
+    gameState,
     battle,
     syncedBattleId,
     isAnimating,
@@ -89,6 +95,8 @@ export function BattleView() {
     dispatchBattleCommand,
     closeBattleAndReturnTown,
     retryCurrentStage,
+    doSwitchRegion,
+    startStageBattle,
     startTowerBattle,
   } = useGameStore();
 
@@ -99,6 +107,7 @@ export function BattleView() {
   const [contextLost, setContextLost] = useState(false);
   const [actionTab, setActionTab] = useState<ActionTab>('skills');
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
+  const [lastAllyUid, setLastAllyUid] = useState<string | null>(null);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState(false);
   const [soundMuted, toggleSoundMute] = useSoundMuted();
@@ -236,7 +245,57 @@ export function BattleView() {
     setInspectedId(null);
     setShowLogs(false);
     setSelectedAllyId(null);
+    setLastAllyUid(null);
   }, [battle?.battleId]);
+
+  // 记住最近一次行动的我方英雄，敌方回合时保留其置灰技能区以实现视觉零闪烁、零跳动
+  useEffect(() => {
+    if (activeUnit?.side === 'ally') {
+      setLastAllyUid(activeUnit.uid);
+    }
+  }, [activeUnit?.uid, activeUnit?.side]);
+
+  // 底部技能区实际展示的我方角色（轮到我方显示当前行动者，敌方行动时保留上一位我方置灰）
+  const displayAllyUnit: BattleUnit | null = useMemo(() => {
+    if (activeUnit?.side === 'ally') return activeUnit;
+    if (lastAllyUid) {
+      const matched = allies.find((a) => a.uid === lastAllyUid);
+      if (matched) return matched;
+    }
+    return allies.find((a) => a.alive) ?? allies[0] ?? null;
+  }, [activeUnit, lastAllyUid, allies]);
+
+  // 计算未来出手顺序预览（最多展示 6 位存活单位：当前行动者 + 后续队列）
+  const turnPreviewUnits: BattleUnit[] = useMemo(() => {
+    if (!battle) return [];
+    const byId = new Map(battle.units.map((u) => [u.uid, u]));
+    const result: BattleUnit[] = [];
+    const seen = new Set<string>();
+    const pushIfAlive = (uid: string | null | undefined) => {
+      if (!uid || seen.has(uid)) return;
+      const u = byId.get(uid);
+      if (!u || !u.alive) return;
+      seen.add(uid);
+      result.push(u);
+    };
+
+    pushIfAlive(battle.activeUnitId);
+    const startIdx = Math.max(0, battle.turnCursor);
+    for (let i = startIdx; i < battle.turnOrder.length && result.length < 6; i += 1) {
+      pushIfAlive(battle.turnOrder[i]);
+    }
+    // 本回合剩余不足 6 人时，按速度降序补齐下回合预估出手顺序
+    if (result.length < 6) {
+      const speedSorted = [...battle.units]
+        .filter((u) => u.alive)
+        .sort((a, b) => b.spd - a.spd);
+      for (const u of speedSorted) {
+        if (result.length >= 6) break;
+        pushIfAlive(u.uid);
+      }
+    }
+    return result;
+  }, [battle]);
 
   // 同步双色选圈：敌方红圈 + 友方绿圈同时清晰呈现在 Phaser 战场上
   useEffect(() => {
@@ -384,10 +443,27 @@ export function BattleView() {
     });
   };
 
+  const hasTopBanner = Boolean(
+    (battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null)) ||
+      chargingBoss?.charging,
+  );
+
+  // 主线胜利时的下一关推荐（已解锁且无阻塞剧情时提供一键直推）
+  const nextMainStage = useMemo(() => {
+    if (!battleSummary || battleSummary.outcome !== 'victory' || battleSummary.mode !== 'stage') {
+      return null;
+    }
+    if (!gameState || battleSummary.postStoryId) return null;
+    const idx = ALL_STAGES.findIndex((s) => s.id === battleSummary.stageId);
+    if (idx < 0 || idx + 1 >= ALL_STAGES.length) return null;
+    const candidate = ALL_STAGES[idx + 1];
+    return isStageUnlocked(gameState, candidate.id) ? candidate : null;
+  }, [battleSummary, gameState]);
+
   return (
     <div className="battle-view app-full-h flex flex-col overflow-hidden bg-[#131822] text-[#f8f4ec] safe-top safe-bottom">
-      {/* 顶部高清战况控制条 */}
-      <header className="col-span-full flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2c3547] bg-[#161d2b] px-2.5 py-2 sm:px-3">
+      {/* 顶部单行高清战况控制条（固定高度，绝不折行） */}
+      <header className="col-span-full flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[#2c3547] bg-[#161d2b] px-2.5 sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {battle.mode === 'tower' && battle.towerFloor ? (
             <>
@@ -413,7 +489,7 @@ export function BattleView() {
             <button
               type="button"
               onClick={toggleAutoTower}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-1.5 text-xs font-bold active:scale-95 sm:px-2 ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-1 text-xs font-bold active:scale-95 sm:px-2 ${
                 autoTower
                   ? 'border-amber-300 bg-amber-600 text-white shadow-sm'
                   : 'border-[#3a455c] bg-[#212a3d] text-[#cbd5e1]'
@@ -426,7 +502,7 @@ export function BattleView() {
           <button
             type="button"
             onClick={toggleAutoBattle}
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs font-bold active:scale-95 ${
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-xs font-bold active:scale-95 ${
               autoBattle
                 ? 'border-emerald-400 bg-emerald-700 text-white shadow-sm'
                 : 'border-[#3a455c] bg-[#212a3d] text-[#cbd5e1]'
@@ -438,7 +514,7 @@ export function BattleView() {
           <button
             type="button"
             onClick={toggleBattleSpeed}
-            className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1.5 text-xs font-bold text-[#f4d58d] active:scale-95 tabular-nums"
+            className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1 text-xs font-bold text-[#f4d58d] active:scale-95 tabular-nums"
           >
             <FastForward className="h-3.5 w-3.5 shrink-0" />
             {battleSpeed}x
@@ -448,7 +524,7 @@ export function BattleView() {
             title={soundMuted ? '开启音效' : '关闭音效'}
             aria-label={soundMuted ? '开启音效' : '关闭音效'}
             onClick={toggleSoundMute}
-            className={`inline-flex items-center justify-center rounded-lg border px-1.5 py-1.5 text-xs font-bold active:scale-95 ${
+            className={`inline-flex items-center justify-center rounded-lg border px-1.5 py-1 text-xs font-bold active:scale-95 ${
               soundMuted
                 ? 'border-[#3a455c] bg-[#212a3d] text-[#64748b]'
                 : 'border-[#3a455c] bg-[#212a3d] text-[#fde68a]'
@@ -464,7 +540,7 @@ export function BattleView() {
               setInspectedId(null);
               setShowLogs((v) => !v);
             }}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1.5 text-xs font-bold text-[#e2e8f0] active:scale-95"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#3a455c] bg-[#212a3d] px-2 py-1 text-xs font-bold text-[#e2e8f0] active:scale-95"
           >
             <ScrollText className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">战报</span>
@@ -474,7 +550,7 @@ export function BattleView() {
             title="撤退回城"
             aria-label="撤退回城"
             onClick={() => closeBattleAndReturnTown()}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-1.5 text-xs font-bold text-rose-200 active:scale-95"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-1 text-xs font-bold text-rose-200 active:scale-95"
           >
             <Flag className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">撤退</span>
@@ -482,51 +558,89 @@ export function BattleView() {
         </div>
       </header>
 
-      {/* 爬塔自动连爬进行中 / 层间自动推进横幅 */}
-      {battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null) && (
-        <div className="col-span-full flex shrink-0 items-center justify-between gap-2 border-b border-emerald-400/35 bg-emerald-900/90 px-3 py-1.5 text-xs font-bold text-emerald-50">
-          <div className="flex min-w-0 items-center gap-1.5 tabular-nums">
-            <Repeat className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300 [animation-duration:3s]" />
-            <span className="truncate">
-              {autoTowerNextFloor !== null
-                ? `第 ${battle.towerFloor ?? ''} 层大捷！即将自动进军第 ${autoTowerNextFloor} 层…`
-                : `自动连爬中 · 第 ${battle.towerFloor ?? ''} 层`}
-              {autoTowerRun && autoTowerRun.floorsCleared > 0
-                ? `（已连破 ${autoTowerRun.floorsCleared} 层 · +${autoTowerRun.gold}铜）`
-                : ''}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={stopAutoTowerAndShowSummary}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-300/50 bg-rose-700/90 px-2 py-0.5 text-[11px] font-extrabold text-white active:scale-95"
-          >
-            <Square className="h-2.5 w-2.5 fill-current" />
-            停止连爬
-          </button>
-        </div>
-      )}
-
-      {/* BOSS 大招蓄力高对比度红警横幅 */}
-      {chargingBoss?.charging && (
-        <div className="col-span-full flex shrink-0 items-center gap-2 border-b border-rose-400/40 bg-rose-800 px-3 py-1.5 text-xs font-bold text-white sm:text-sm">
-          <AlertOctagon className="h-4 w-4 shrink-0 animate-pulse text-amber-300" />
-          <span>{chargingBoss.charging.warningText}</span>
-        </div>
-      )}
-
-      {/* 中央 Phaser 3 WebGL Q 版战场舞台 */}
-      <div className="battle-field relative row-start-3 w-full flex-1 min-h-[110px] overflow-hidden">
+      {/* 中央 Phaser 3 WebGL Q 版战场舞台（横幅与出手条均采用绝对悬浮，彻底防止画布 Resize 晃动） */}
+      <div className="battle-field relative w-full flex-1 min-h-[110px] overflow-hidden">
         <div
           ref={canvasHostRef}
           onContextMenu={(e) => e.preventDefault()}
           className="phaser-stage h-full w-full"
         />
 
-        {/* 战场顶部极简手势提示（一目了然不遮角色） */}
-        {isBattleSynced && !contextLost && !inspectedEnemy && !showLogs && (
-          <div className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-[#e2e8f0]/90 backdrop-blur-sm">
-            单击选目标 · 长按敌人查详情
+        {/* 悬浮横幅层：爬塔连爬 & BOSS 蓄力预警（不占文档流，绝不挤压画布高度） */}
+        {hasTopBanner && (
+          <div className="absolute inset-x-2 top-2 z-10 flex flex-col gap-1">
+            {battle.mode === 'tower' && (autoTower || autoTowerNextFloor !== null) && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/45 bg-emerald-900/92 px-2.5 py-1 text-xs font-bold text-emerald-50 shadow-lg backdrop-blur-sm">
+                <div className="flex min-w-0 items-center gap-1.5 tabular-nums">
+                  <Repeat className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300 [animation-duration:3s]" />
+                  <span className="truncate">
+                    {autoTowerNextFloor !== null
+                      ? `第 ${battle.towerFloor ?? ''} 层大捷！即将自动进军第 ${autoTowerNextFloor} 层…`
+                      : `自动连爬中 · 第 ${battle.towerFloor ?? ''} 层`}
+                    {autoTowerRun && autoTowerRun.floorsCleared > 0
+                      ? `（已破 ${autoTowerRun.floorsCleared} 层 · +${autoTowerRun.gold}铜）`
+                      : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopAutoTowerAndShowSummary}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-300/50 bg-rose-700/90 px-2 py-0.5 text-[11px] font-extrabold text-white active:scale-95"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  停止
+                </button>
+              </div>
+            )}
+
+            {chargingBoss?.charging && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-rose-300/60 bg-rose-800/92 px-2.5 py-1 text-xs font-bold text-white shadow-lg backdrop-blur-sm">
+                <AlertOctagon className="h-4 w-4 shrink-0 animate-pulse text-amber-300" />
+                <span className="truncate">{chargingBoss.charging.warningText}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 左上角极简出手顺序条（点击头像可直接选中对应敌/友目标） */}
+        {isBattleSynced && !contextLost && !inspectedEnemy && !showLogs && turnPreviewUnits.length > 0 && (
+          <div
+            className={`absolute left-2 z-10 flex items-center gap-1 rounded-full border border-[#c68b2c]/35 bg-[#101624]/80 px-2 py-1 backdrop-blur-sm ${
+              hasTopBanner ? 'top-11' : 'top-2'
+            }`}
+          >
+            <span className="text-[10px] font-extrabold text-[#f4d58d]">序</span>
+            {turnPreviewUnits.map((u, idx) => {
+              const isCurrent = idx === 0 && u.uid === battle.activeUnitId;
+              const isEnemy = u.side === 'enemy';
+              return (
+                <button
+                  key={u.uid}
+                  type="button"
+                  title={`${isEnemy ? '敌方' : '我方'}：${u.name}（速度 ${u.spd}）`}
+                  onClick={() => handleUnitClick(u)}
+                  className={`relative rounded-full border-2 p-0.5 transition active:scale-95 ${
+                    isCurrent
+                      ? 'scale-110 border-[#fde047] bg-[#fde047]/20 shadow'
+                      : isEnemy
+                        ? 'border-rose-400/80 bg-rose-950/60 opacity-90'
+                        : 'border-emerald-400/80 bg-emerald-950/60 opacity-90'
+                  }`}
+                >
+                  <ChibiAvatar appearance={u.appearance} size={20} />
+                  {u.charging && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-ping rounded-full bg-rose-500" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 战场右上角极简手势提示（仅宽屏或无顶部横幅时显示，避免拥挤） */}
+        {isBattleSynced && !contextLost && !inspectedEnemy && !showLogs && !hasTopBanner && (
+          <div className="pointer-events-none absolute right-2 top-2 hidden rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-[#e2e8f0]/90 backdrop-blur-sm sm:block">
+            单击选目标 · 长按或点 ℹ 查敌情
           </div>
         )}
 
@@ -564,7 +678,7 @@ export function BattleView() {
           </div>
         )}
 
-        {/* 长按敌人后弹出的完整清晰敌情卡 */}
+        {/* 长按或点击 ℹ 后弹出的完整清晰敌情卡 */}
         {inspectedEnemy && !showLogs && !contextLost && (
           <BattleEnemyInfo
             key={inspectedEnemy.uid}
@@ -595,68 +709,88 @@ export function BattleView() {
         )}
       </div>
 
-      {/* 底部极简直觉操作 HUD（点技能/丹药直接出手，无繁琐二次确认，文字完整显示） */}
-      <section className="@container row-start-3 max-h-[58dvh] shrink-0 overflow-y-auto border-t-2 border-[#c68b2c]/50 bg-[#18202f] px-3 pb-2.5 pt-2 battle-short:py-1.5">
-        <div className="mx-auto max-w-4xl space-y-2 battle-short:space-y-1.5">
-          {/* 当前行动角色 + 清晰红/绿圈目标状态条（完整不截断） */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2f3b52] bg-[#121826] px-2.5 py-1.5">
+      {/* 底部定高极简操作 HUD：全阶段高度锁定零抖动，敌方行动时保留置灰技能区绝不闪烁 */}
+      <section className="@container flex shrink-0 flex-col border-t-2 border-[#c68b2c]/50 bg-[#18202f] px-2.5 pb-2 pt-1.5 battle-short:py-1">
+        <div className="mx-auto flex w-full max-w-4xl flex-1 min-h-0 flex-col gap-1.5">
+          {/* 1. 单行固定高度行动角色 + 红/绿圈目标栏（严禁 flex-wrap 折行） */}
+          <div className="flex h-[46px] shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden rounded-xl border border-[#2f3b52] bg-[#121826] px-2">
             {activeUnit ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <ChibiAvatar appearance={activeUnit.appearance} size={36} />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-bold text-white">
-                      {activeUnit.side === 'ally' ? `轮到：${activeUnit.name}` : `敌方：${activeUnit.name}`}
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="shrink-0">
+                  <ChibiAvatar appearance={activeUnit.appearance} size={34} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-nowrap items-center gap-1 overflow-hidden">
+                    <span
+                      className={`truncate text-xs font-bold sm:text-sm ${
+                        activeUnit.side === 'ally' ? 'text-white' : 'text-amber-300'
+                      }`}
+                    >
+                      {activeUnit.side === 'ally' ? activeUnit.name : `敌方·${activeUnit.name}`}
                     </span>
-                    {activeUnit.statuses.map((st) => {
+                    {activeUnit.statuses.slice(0, 2).map((st) => {
                       const meta = STATUS_DISPLAY[st.type];
                       return (
                         <span
                           key={st.type}
-                          className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${meta.cls}`}
+                          className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-bold leading-none ${meta.cls}`}
                         >
-                          {meta.name}({st.remainingTurns})
+                          {meta.name}{st.remainingTurns}
                         </span>
                       );
                     })}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-bold tabular-nums">
+                  <div className="mt-0.5 flex flex-nowrap items-center gap-2.5 text-[11px] font-bold leading-none tabular-nums">
                     <span className="text-emerald-400">
-                      生命 {activeUnit.hp}/{activeUnit.maxHp}
+                      生 {activeUnit.hp}/{activeUnit.maxHp}
                     </span>
                     <span className="text-sky-400">
-                      真气 {activeUnit.mp}/{activeUnit.maxMp}
+                      气 {activeUnit.mp}/{activeUnit.maxMp}
                     </span>
                   </div>
                 </div>
               </div>
             ) : (
-              <span className="text-sm font-bold text-[#cbd5e1]">战斗演出中……</span>
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-bold text-[#cbd5e1]">
+                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#f4d58d]" />
+                <span className="truncate">战局演出中……</span>
+              </div>
             )}
 
-            {/* 当前红圈/绿圈选中提示（清晰完整，不把名字挤成省略号） */}
-            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+            {/* 右侧单行红/绿圈目标（含一键 ℹ 查敌情按钮，不折行） */}
+            <div className="flex shrink-0 items-center gap-1 text-[11px] font-bold">
               {effectiveEnemyTarget && (
-                <span className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-950/60 px-2 py-0.5 text-rose-200">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-rose-400" />
-                  敌：{effectiveEnemyTarget.name}
-                </span>
+                <button
+                  type="button"
+                  title="点击查看当前红圈敌人详细情报"
+                  onClick={() => {
+                    setShowLogs(false);
+                    setInspectedId((prev) =>
+                      prev === effectiveEnemyTarget.uid ? null : effectiveEnemyTarget.uid,
+                    );
+                  }}
+                  className="inline-flex max-w-[116px] items-center gap-1 rounded-lg border border-rose-400/55 bg-rose-950/70 px-1.5 py-1 text-rose-100 active:scale-95 sm:max-w-[156px]"
+                >
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
+                  <span className="truncate">{effectiveEnemyTarget.name}</span>
+                  <Info className="h-3 w-3 shrink-0 text-amber-300" />
+                </button>
               )}
               {effectiveAllyTarget && (
-                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-950/60 px-2 py-0.5 text-emerald-200">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-                  友：{effectiveAllyTarget.name}
+                <span className="hidden max-w-[92px] items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-950/60 px-1.5 py-1 text-emerald-200 sm:inline-flex">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                  <span className="truncate">{effectiveAllyTarget.name}</span>
                 </span>
               )}
             </div>
           </div>
 
-          {/* 动作模式切换栏（绝技 / 招降 / 丹药 / 防御回气） */}
-          <div className="grid grid-cols-4 gap-1.5">
+          {/* 2. 动作模式切换栏（绝技 / 招降 / 丹药 / 防御回气，固定高度） */}
+          <div className="grid h-8 shrink-0 grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={() => setActionTab('skills')}
-              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
+              className={`flex items-center justify-center gap-1 rounded-lg text-xs font-bold ${
                 actionTab === 'skills'
                   ? 'bg-[#b8332a] text-white'
                   : 'bg-[#222c40] text-[#cbd5e1]'
@@ -668,7 +802,7 @@ export function BattleView() {
             <button
               type="button"
               onClick={() => setActionTab('capture')}
-              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
+              className={`flex items-center justify-center gap-1 rounded-lg text-xs font-bold ${
                 actionTab === 'capture'
                   ? 'bg-[#c68b2c] text-slate-950'
                   : 'bg-[#222c40] text-[#cbd5e1]'
@@ -680,7 +814,7 @@ export function BattleView() {
             <button
               type="button"
               onClick={() => setActionTab('items')}
-              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
+              className={`flex items-center justify-center gap-1 rounded-lg text-xs font-bold ${
                 actionTab === 'items'
                   ? 'bg-[#2a6f4e] text-white'
                   : 'bg-[#222c40] text-[#cbd5e1]'
@@ -698,31 +832,29 @@ export function BattleView() {
                   dispatchBattleCommand({ type: 'defend', actorId: activeUnit.uid });
                 }
               }}
-              className="flex items-center justify-center gap-1 rounded-lg border border-sky-400/40 bg-[#1c2b3d] py-1.5 text-xs font-bold text-sky-200 active:scale-95 disabled:opacity-40"
+              className="flex items-center justify-center gap-1 rounded-lg border border-sky-400/40 bg-[#1c2b3d] text-xs font-bold text-sky-200 active:scale-95 disabled:opacity-40"
             >
               <Shield className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
               防御回气
             </button>
           </div>
 
-          {/* 技能面板：单击即放，文字完整可读 */}
-          {actionTab === 'skills' && (!activeUnit || activeUnit.side === 'enemy') && (
-            <div className="flex min-h-[104px] items-center justify-center rounded-xl border border-[#2c3547] bg-[#121826] text-sm font-bold text-[#cbd5e1]">
-              {activeUnit ? `敌方【${activeUnit.name}】正在行动……` : '战局推演中……'}
-            </div>
-          )}
-
-          {actionTab === 'skills' && activeUnit && activeUnit.side === 'ally' && (
-            <div className="min-h-[104px] battle-short:min-h-0">
-              <div className="grid grid-cols-2 gap-2 @min-[600px]:grid-cols-4 battle-short:gap-1.5">
-                {activeUnit.skillIds.map((skillId) => {
-                  const tier = activeUnit.skillMastery?.[skillId] ?? 1;
+          {/* 3. 固定高度主操作内容区（无论 2~5 技能、敌方回合或切换页签，外框高度 0px 抖动） */}
+          <div className="battle-hud-body h-[138px] shrink-0 overflow-y-auto @min-[600px]:h-[76px] battle-short:h-[118px]">
+            {/* 技能面板：保留置灰技能区，等高卡片单行简述 */}
+            {actionTab === 'skills' && displayAllyUnit && (
+              <div className="grid grid-cols-2 gap-1.5 @min-[600px]:grid-cols-4">
+                {displayAllyUnit.skillIds.map((skillId) => {
+                  const tier = displayAllyUnit.skillMastery?.[skillId] ?? 1;
                   const sk = getEffectiveSkillDef(skillId, tier);
                   const tierMeta = getSkillMasteryMeta(tier);
-                  const cd = activeUnit.cooldowns[skillId] ?? 0;
-                  const blockedBySilence = isActorSilenced && sk.kind !== 'basic';
-                  const lackingMp = activeUnit.mp < sk.mpCost;
-                  const disabled = !canPlayerAct || cd > 0 || blockedBySilence || lackingMp;
+                  const cd = displayAllyUnit.cooldowns[skillId] ?? 0;
+                  const isCurrentAllyTurn = Boolean(
+                    canPlayerAct && activeUnit && activeUnit.uid === displayAllyUnit.uid,
+                  );
+                  const blockedBySilence = isCurrentAllyTurn && isActorSilenced && sk.kind !== 'basic';
+                  const lackingMp = displayAllyUnit.mp < sk.mpCost;
+                  const disabled = !isCurrentAllyTurn || cd > 0 || blockedBySilence || lackingMp;
                   const hint =
                     sk.targetType === 'single_enemy' && effectiveEnemyTarget
                       ? controlHint(sk, effectiveEnemyTarget)
@@ -735,7 +867,7 @@ export function BattleView() {
                       disabled={disabled}
                       onClick={() => handleCastSkill(sk)}
                       title={sk.description}
-                      className={`flex flex-col items-start justify-between rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.98] ${
+                      className={`flex h-[64px] flex-col items-start justify-between rounded-xl border px-2.5 py-1.5 text-left transition active:scale-[0.98] battle-short:h-[56px] ${
                         disabled
                           ? 'cursor-not-allowed border-[#2c3547] bg-[#141a26] opacity-45'
                           : sk.kind === 'sacrifice'
@@ -748,13 +880,13 @@ export function BattleView() {
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1">
-                          <span className="text-sm font-bold leading-tight text-white">
+                        <div className="flex min-w-0 items-center gap-1">
+                          <span className="truncate text-[13px] font-bold leading-tight text-white">
                             {sk.name}
                           </span>
                           {sk.kind !== 'basic' && tier >= 2 && (
                             <span
-                              className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-extrabold leading-none ${
+                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold leading-none ${
                                 tier === 4
                                   ? 'bg-amber-400 text-slate-950'
                                   : tier === 3
@@ -772,7 +904,7 @@ export function BattleView() {
                       </div>
 
                       <span
-                        className={`mt-1 text-[11px] leading-snug ${
+                        className={`w-full truncate text-[11px] leading-tight ${
                           hint ? 'font-bold text-amber-300' : 'text-[#d6deeb]'
                         }`}
                       >
@@ -788,172 +920,172 @@ export function BattleView() {
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
 
-          {/* 招降面板（对红圈选中敌方一键招降） */}
-          {actionTab === 'capture' && (
-            <div className="rounded-xl border border-[#3a455c] bg-[#121826] p-2.5">
-              {!battle.allowCapture ? (
-                <p className="text-xs font-semibold text-amber-300">
-                  【过关斩将 · 爬塔试炼】为纯策略武艺检验，禁止招降，请全力破阵赢取稀缺洗髓丹！
-                </p>
-              ) : !effectiveEnemyTarget ? (
-                <p className="text-xs text-[#9aa5b8]">暂无可招降敌方目标。</p>
-              ) : !effectiveEnemyTarget.capturable || effectiveEnemyTarget.isBoss ? (
-                <p className="text-xs font-semibold text-amber-300">
-                  【{effectiveEnemyTarget.name}】为傲骨主线 BOSS，无法直接招降；单击场上其他小怪或名将切换红圈即可招降！
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                    <span className="font-bold text-white">
-                      红圈目标：{targetName(effectiveEnemyTarget)}（剩余生命{' '}
-                      {Math.round((effectiveEnemyTarget.hp / effectiveEnemyTarget.maxHp) * 100)}%）
-                    </span>
-                    <span className="text-[#f4d58d]">血越残、带控制成功率越高</span>
+            {/* 招降面板（对红圈选中敌方一键招降） */}
+            {actionTab === 'capture' && (
+              <div className="flex min-h-full flex-col justify-center rounded-xl border border-[#3a455c] bg-[#121826] p-2.5">
+                {!battle.allowCapture ? (
+                  <p className="text-xs font-semibold text-amber-300">
+                    【过关斩将 · 爬塔试炼】为纯策略武艺检验，禁止招降，请全力破阵赢取稀缺洗髓丹！
+                  </p>
+                ) : !effectiveEnemyTarget ? (
+                  <p className="text-xs text-[#9aa5b8]">暂无可招降敌方目标。</p>
+                ) : !effectiveEnemyTarget.capturable || effectiveEnemyTarget.isBoss ? (
+                  <p className="text-xs font-semibold text-amber-300">
+                    【{effectiveEnemyTarget.name}】为傲骨主线 BOSS，无法直接招降；单击场上其他小怪或名将切换红圈即可招降！
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                      <span className="font-bold text-white">
+                        红圈目标：{targetName(effectiveEnemyTarget)}（剩余生命{' '}
+                        {Math.round((effectiveEnemyTarget.hp / effectiveEnemyTarget.maxHp) * 100)}%）
+                      </span>
+                      <span className="text-[#f4d58d]">血越残、带控制成功率越高</span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!canPlayerAct || !activeUnit}
+                        onClick={() =>
+                          activeUnit &&
+                          dispatchBattleCommand({
+                            type: 'capture',
+                            actorId: activeUnit.uid,
+                            targetId: effectiveEnemyTarget.uid,
+                          })
+                        }
+                        className="rounded-xl border border-amber-400/60 bg-[#2a2315] px-3 py-1.5 text-xs font-bold text-amber-200 active:scale-95 disabled:opacity-40 tabular-nums"
+                      >
+                        徒手招降（{Math.round(calculateCaptureChance(effectiveEnemyTarget) * 100)}%）
+                      </button>
+
+                      {usableTalismans.map(({ item, qty }) => {
+                        const pct = Math.round(
+                          calculateCaptureChance(effectiveEnemyTarget, item.id) * 100,
+                        );
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            disabled={!canPlayerAct || !activeUnit}
+                            onClick={() =>
+                              activeUnit &&
+                              dispatchBattleCommand({
+                                type: 'capture',
+                                actorId: activeUnit.uid,
+                                targetId: effectiveEnemyTarget.uid,
+                                itemId: item.id,
+                              })
+                            }
+                            className="rounded-xl bg-[#c68b2c] px-3 py-1.5 text-xs font-extrabold text-slate-950 active:scale-95 disabled:opacity-40 tabular-nums"
+                          >
+                            用{item.name} ×{qty}（{pct}%）
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+                )}
+              </div>
+            )}
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={!canPlayerAct || !activeUnit}
-                      onClick={() =>
-                        activeUnit &&
-                        dispatchBattleCommand({
-                          type: 'capture',
-                          actorId: activeUnit.uid,
-                          targetId: effectiveEnemyTarget.uid,
-                        })
-                      }
-                      className="rounded-xl border border-amber-400/60 bg-[#2a2315] px-3 py-2 text-xs font-bold text-amber-200 active:scale-95 disabled:opacity-40 tabular-nums"
-                    >
-                      徒手招降（{Math.round(calculateCaptureChance(effectiveEnemyTarget) * 100)}%）
-                    </button>
+            {/* 丹药补给面板（对绿圈选中友军直接生效，零二次确认） */}
+            {actionTab === 'items' && (
+              <div className="min-h-full space-y-1.5 rounded-xl border border-[#3a455c] bg-[#121826] p-2">
+                {!battle.allowItems ? (
+                  <p className="text-xs text-amber-300">本场战斗禁止使用丹药。</p>
+                ) : usableConsumables.length === 0 ? (
+                  <p className="text-xs text-[#9aa5b8]">行囊暂无补给丹药，战后可前往城池商铺采购。</p>
+                ) : (
+                  <>
+                    {/* 友军绿圈快捷点选条 */}
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      <span className="font-bold text-emerald-300">目标：</span>
+                      {allies.map((ally) => {
+                        const picked = effectiveAllyTarget?.uid === ally.uid;
+                        return (
+                          <button
+                            key={ally.uid}
+                            type="button"
+                            onClick={() => setSelectedAllyId(ally.uid)}
+                            className={`rounded-md border px-1.5 py-0.5 font-bold tabular-nums transition ${
+                              picked
+                                ? 'border-emerald-400 bg-emerald-700 text-white'
+                                : 'border-[#3a455c] bg-[#1e2738] text-[#cbd5e1]'
+                            }`}
+                          >
+                            {ally.name} {ally.alive ? `${ally.hp}/${ally.maxHp}` : '阵亡'}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                    {usableTalismans.map(({ item, qty }) => {
-                      const pct = Math.round(
-                        calculateCaptureChance(effectiveEnemyTarget, item.id) * 100,
-                      );
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={!canPlayerAct || !activeUnit}
-                          onClick={() =>
-                            activeUnit &&
-                            dispatchBattleCommand({
-                              type: 'capture',
-                              actorId: activeUnit.uid,
-                              targetId: effectiveEnemyTarget.uid,
-                              itemId: item.id,
-                            })
-                          }
-                          className="rounded-xl bg-[#c68b2c] px-3 py-2 text-xs font-extrabold text-slate-950 active:scale-95 disabled:opacity-40 tabular-nums"
-                        >
-                          用{item.name} ×{qty}（成功率 {pct}%）
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 丹药补给面板（对绿圈选中友军直接生效，零二次确认，完整显示名称和回复量） */}
-          {actionTab === 'items' && activeUnit && (
-            <div className="space-y-2 rounded-xl border border-[#3a455c] bg-[#121826] p-2.5">
-              {!battle.allowItems ? (
-                <p className="text-xs text-amber-300">本场战斗禁止使用丹药。</p>
-              ) : usableConsumables.length === 0 ? (
-                <p className="text-xs text-[#9aa5b8]">行囊暂无补给丹药，战后可前往城池商铺采购。</p>
-              ) : (
-                <>
-                  {/* 友军绿圈快捷点选条（既可直接单击战场友军亮绿圈，也可点此处） */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="font-bold text-emerald-300">绿圈施药对象：</span>
-                    {allies.map((ally) => {
-                      const picked = effectiveAllyTarget?.uid === ally.uid;
-                      return (
-                        <button
-                          key={ally.uid}
-                          type="button"
-                          onClick={() => setSelectedAllyId(ally.uid)}
-                          className={`rounded-lg border px-2 py-1 text-xs font-bold tabular-nums transition ${
-                            picked
-                              ? 'border-emerald-400 bg-emerald-700 text-white'
-                              : 'border-[#3a455c] bg-[#1e2738] text-[#cbd5e1]'
-                          }`}
-                        >
-                          {ally.name} {ally.alive ? `${ally.hp}/${ally.maxHp}` : '已阵亡'}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* 宽敞不截断的丹药直用按钮（含群体丹药与百分比回复提示） */}
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {usableConsumables.map(({ item, qty }) => {
-                      const available = allies.some((u) => !getBattleItemEffect(item, u).reason);
-                      const hpLabel = item.healHpPercent
-                        ? `${Math.round(item.healHpPercent * 100)}%血${item.healHp ? `(底${item.healHp})` : ''}`
-                        : item.healHp
-                          ? `生命 +${item.healHp}`
-                          : '';
-                      const mpLabel = item.healMpPercent
-                        ? `${Math.round(item.healMpPercent * 100)}%气`
-                        : item.healMp
-                          ? `气+${item.healMp}`
-                          : '';
-                      const effect = item.revive
-                        ? `复活回 ${hpLabel}`
-                        : [
-                            item.targetAllAllies ? '全队' : '',
-                            hpLabel,
-                            mpLabel,
-                            item.cleanseDebuffs ? '净异常' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ');
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={!canPlayerAct || !available}
-                          onClick={() => handleUseItem(item)}
-                          className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left text-xs font-bold active:scale-95 disabled:opacity-45 tabular-nums ${
-                            item.targetAllAllies
-                              ? 'border-amber-400/65 bg-emerald-900/80 text-emerald-50'
-                              : 'border-emerald-400/55 bg-emerald-950/75 text-emerald-50'
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between gap-1">
-                            <span className="inline-flex min-w-0 items-center gap-1 truncate text-sm font-bold text-white">
-                              {item.targetAllAllies && (
-                                <span className="shrink-0 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold leading-none text-slate-950">
-                                  群体
-                                </span>
-                              )}
-                              <span className="truncate">{item.name}</span>
+                    {/* 紧凑丹药直用按钮 */}
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                      {usableConsumables.map(({ item, qty }) => {
+                        const available = allies.some((u) => !getBattleItemEffect(item, u).reason);
+                        const hpLabel = item.healHpPercent
+                          ? `${Math.round(item.healHpPercent * 100)}%血${item.healHp ? `(底${item.healHp})` : ''}`
+                          : item.healHp
+                            ? `血+${item.healHp}`
+                            : '';
+                        const mpLabel = item.healMpPercent
+                          ? `${Math.round(item.healMpPercent * 100)}%气`
+                          : item.healMp
+                            ? `气+${item.healMp}`
+                            : '';
+                        const effect = item.revive
+                          ? `复活回 ${hpLabel}`
+                          : [
+                              item.targetAllAllies ? '全队' : '',
+                              hpLabel,
+                              mpLabel,
+                              item.cleanseDebuffs ? '净异常' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            disabled={!canPlayerAct || !available}
+                            onClick={() => handleUseItem(item)}
+                            className={`flex flex-col items-start rounded-xl border px-2.5 py-1.5 text-left text-xs font-bold active:scale-95 disabled:opacity-45 tabular-nums ${
+                              item.targetAllAllies
+                                ? 'border-amber-400/65 bg-emerald-900/80 text-emerald-50'
+                                : 'border-emerald-400/55 bg-emerald-950/75 text-emerald-50'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span className="inline-flex min-w-0 items-center gap-1 truncate text-xs font-bold text-white">
+                                {item.targetAllAllies && (
+                                  <span className="shrink-0 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold leading-none text-slate-950">
+                                    群
+                                  </span>
+                                )}
+                                <span className="truncate">{item.name}</span>
+                              </span>
+                              <span className="shrink-0 text-emerald-300">×{qty}</span>
+                            </div>
+                            <span className="mt-0.5 w-full truncate text-[10px] font-medium text-emerald-200">
+                              {available
+                                ? effect
+                                : item.revive
+                                  ? '无人阵亡'
+                                  : '全队状态已满'}
                             </span>
-                            <span className="shrink-0 text-emerald-300">×{qty}</span>
-                          </div>
-                          <span className="mt-0.5 text-[11px] font-medium leading-snug text-emerald-200">
-                            {available
-                              ? effect
-                              : item.revive
-                                ? '无人阵亡'
-                                : '全队状态已满'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -1103,19 +1235,29 @@ export function BattleView() {
               {battleSummary.outcome === 'defeat' ||
               battleSummary.autoTowerStopReason === 'injured' ? (
                 <>
+                  {battleSummary.mode === 'stage' && (
+                    <button
+                      type="button"
+                      onClick={() => retryCurrentStage()}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#2a6f4e] px-2 py-3 text-sm font-extrabold text-white shadow active:scale-95"
+                    >
+                      <RotateCcw className="h-4 w-4 shrink-0" />
+                      满血再战
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => closeBattleAndReturnTown('tavern')}
-                    className="flex-1 rounded-xl bg-[#b8332a] py-3 text-sm font-extrabold text-white shadow active:scale-95"
+                    className="flex-1 rounded-xl bg-[#b8332a] px-2 py-3 text-sm font-extrabold text-white shadow active:scale-95"
                   >
-                    回驿馆免费休整
+                    回驿馆休整
                   </button>
                   <button
                     type="button"
-                    onClick={() => closeBattleAndReturnTown('stages')}
-                    className="flex-1 rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] py-3 text-sm font-bold text-[#3d3227] active:scale-95"
+                    onClick={() => closeBattleAndReturnTown('home')}
+                    className="rounded-xl border-2 border-[#c2ae89] bg-[#efe5cf] px-3.5 py-3 text-sm font-bold text-[#3d3227] active:scale-95"
                   >
-                    返回主城
+                    回城
                   </button>
                 </>
               ) : (
@@ -1141,12 +1283,49 @@ export function BattleView() {
                       </button>
                     </>
                   )}
+
+                  {battleSummary.mode === 'stage' && !battleSummary.postStoryId && (
+                    <>
+                      {nextMainStage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (gameState && nextMainStage.regionId !== gameState.currentRegionId) {
+                              doSwitchRegion(nextMainStage.regionId);
+                            }
+                            startStageBattle(nextMainStage.id);
+                          }}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#b8332a] px-2 py-3 text-sm font-extrabold text-white shadow active:scale-95"
+                        >
+                          <span>下一关</span>
+                          <ArrowRight className="h-4 w-4 shrink-0" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startStageBattle(battleSummary.stageId)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-xl px-3 py-3 text-sm font-extrabold shadow active:scale-95 ${
+                          nextMainStage
+                            ? 'border-2 border-[#c68b2c] bg-[#fff8e6] text-[#6e3b12]'
+                            : 'flex-1 bg-[#b8332a] text-white'
+                        }`}
+                      >
+                        <RotateCcw className="h-4 w-4 shrink-0" />
+                        再战
+                      </button>
+                    </>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => closeBattleAndReturnTown()}
-                    className="flex-1 rounded-xl bg-[#2a6f4e] px-2 py-3 text-sm font-bold text-white shadow active:scale-95"
+                    className={`rounded-xl bg-[#2a6f4e] px-3.5 py-3 text-sm font-bold text-white shadow active:scale-95 ${
+                      battleSummary.postStoryId || (battleSummary.mode === 'tower' && !battleSummary.towerFloor)
+                        ? 'flex-1'
+                        : ''
+                    }`}
                   >
-                    {battleSummary.postStoryId ? '查看后续剧情' : '返回主城'}
+                    {battleSummary.postStoryId ? '查看后续剧情' : '回城'}
                   </button>
                 </>
               )}
