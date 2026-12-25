@@ -256,6 +256,8 @@ export interface RosterUnit {
   skillMastery?: Record<string, SkillMasteryRecord>;
   /** 五槽位装备映射（武器/头饰/衣服/护腕/鞋子） */
   equipment: Partial<Record<EquipSlot, string>>;
+  /** 野外招降随机觉醒的先天特性 ID（珍品 / 奇才 / 天命奇才） */
+  innateTraitId?: string;
   /** 预留坐骑槽位 ID */
   mountId?: string;
   /** @deprecated 保留兼容旧存档迁移 */
@@ -275,6 +277,8 @@ export interface BattleUnit {
   title: string;
   faction: Faction;
   quality: QualityTier;
+  /** 随从觉醒的先天特性 ID（供战斗内每回合回气等特效读取） */
+  innateTraitId?: string;
   side: 'ally' | 'enemy';
   slotIndex: number;
   isHero: boolean;
@@ -657,4 +661,10 @@ export interface GameState {
   pendingStoryId?: string | null;
   /** 【群雄名将谱】已点亮收服过的随从模板 ID 列表（遣散后依然永久保留图鉴加成） */
   unlockedCodexIds?: string[];
+  /** 尚未处理的随机江湖微奇遇 ID */
+  pendingEncounterId?: string | null;
+  /** 当前积累的免费主动游历江湖次数（胜仗累积，上限 3 次） */
+  encounterCharges?: number;
+  /** 最近触发过的奇遇 ID 历史（用于避重保鲜） */
+  recentEncounterIds?: string[];
 }

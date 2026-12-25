@@ -34,7 +34,7 @@ import {
 import type Phaser from 'phaser';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
-import { STATUS_DISPLAY } from '../components/FactionBadge.js';
+import { InnateTraitBadge, STATUS_DISPLAY } from '../components/FactionBadge.js';
 import { mountBattlePhaser, resizeBattlePhaser } from '../game/config.js';
 import { battleBus } from '../game/eventBus.js';
 import { useSoundMuted } from '../game/soundEngine.js';
@@ -1158,9 +1158,27 @@ export function BattleView() {
                 )}
 
                 {battleSummary.capturedUnits.length > 0 && (
-                  <div className="rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-900">
-                    ★ 招降入麾：{battleSummary.capturedUnits.map((c) => c.name).join('、')}
-                    （未满 4 人已自动上阵，其余寄存于驿馆）
+                  <div className="space-y-1 rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-900">
+                    <div>
+                      ★ 招降入麾（未满 4 人自动上阵，其余寄存于驿馆）：
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {battleSummary.capturedUnits.map((c, idx) => (
+                        <span
+                          key={`${c.templateId}_${idx}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-emerald-950"
+                        >
+                          <span>{c.name}</span>
+                          <InnateTraitBadge traitId={c.innateTraitId} compact />
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {battleSummary.pendingEncounterId && !battleSummary.postStoryId && (
+                  <div className="rounded-lg border border-indigo-300 bg-indigo-50 p-2 text-xs font-bold text-indigo-950">
+                    ✦ 归途闻得江湖奇闻！点击【回城】即可触发随机江湖奇遇！
                   </div>
                 )}
 

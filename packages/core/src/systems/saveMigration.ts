@@ -1,8 +1,10 @@
 import { CODEX_UNIT_IDS, MAX_UNIT_STAR } from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
+import { getEncounterDef } from '../data/encounters.js';
 import { ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
 import { SKILLS } from '../data/skills.js';
+import { getInnateTraitDef } from '../data/traits.js';
 import { UNIT_TEMPLATES } from '../data/units.js';
 import type { EquipSlot, GameState, HeroClassId, QualityTier, RosterUnit } from '../types/index.js';
 import { deepClone } from '../utils/clone.js';
@@ -79,6 +81,9 @@ export function normalizeRosterUnit(raw: RosterUnit, topLevelClassId?: unknown):
         unit.skillMastery[sid] = { tier: 1, proficiency: 0 };
       }
     }
+  }
+  if (unit.innateTraitId && !getInnateTraitDef(unit.innateTraitId)) {
+    unit.innateTraitId = undefined;
   }
   return unit;
 }
@@ -318,6 +323,17 @@ export function migrateSaveState(parsed: Partial<GameState>): GameState {
         ? parsed.pendingStoryId
         : null,
     unlockedCodexIds: Array.from(codexSet),
+    pendingEncounterId:
+      typeof parsed.pendingEncounterId === 'string' && getEncounterDef(parsed.pendingEncounterId)
+        ? parsed.pendingEncounterId
+        : null,
+    encounterCharges:
+      typeof parsed.encounterCharges === 'number' && Number.isFinite(parsed.encounterCharges)
+        ? Math.max(0, Math.min(3, Math.floor(parsed.encounterCharges)))
+        : 1,
+    recentEncounterIds: Array.isArray(parsed.recentEncounterIds)
+      ? parsed.recentEncounterIds.filter((id): id is string => typeof id === 'string').slice(-6)
+      : [],
     flags: {
       prologueCompleted: Boolean(parsed.flags?.prologueCompleted),
       mentorAdopted: Boolean(parsed.flags?.mentorAdopted),

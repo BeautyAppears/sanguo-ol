@@ -5,6 +5,7 @@ import { getSkillDef } from '../data/skills.js';
 import { getStageDef } from '../data/stages.js';
 import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
 import { getTowerFloorDef } from '../data/tower.js';
+import { getInnateTraitDef } from '../data/traits.js';
 import { getUnitTemplate } from '../data/units.js';
 import { runStatPipeline, type StatPipelineContext } from '../systems/statPipeline.js';
 import { deepClone } from '../utils/clone.js';
@@ -17,6 +18,7 @@ import type {
   BattleState,
   BattleUnit,
   ItemDef,
+  PlayerReputation,
   RosterUnit,
   SkillDef,
   SkillMasteryTier,
@@ -258,6 +260,19 @@ function advanceToNextActor(state: BattleState, events: BattleEvent[], rng: RngF
       continue;
     }
 
+    // 先天特性回合开始回气（如【生生不息】【百战无双】）
+    if (actor.side === 'ally' && actor.innateTraitId && actor.mp < actor.maxMp) {
+      const trait = getInnateTraitDef(actor.innateTraitId);
+      if (trait?.mpRegenPerTurn) {
+        const beforeMp = actor.mp;
+        actor.mp = Math.min(actor.maxMp, actor.mp + trait.mpRegenPerTurn);
+        const gained = actor.mp - beforeMp;
+        if (gained > 0) {
+          addLog(state, events, `【${actor.name}】触发先天特性「${trait.name}」，真气回复 +${gained}！`);
+        }
+      }
+    }
+
     state.activeUnitId = actor.uid;
     state.phase = actor.side === 'ally' ? 'player_input' : 'enemy_turn';
     events.push({ type: 'turn_start', actorId: actor.uid, actorName: actor.name, side: actor.side });
@@ -292,9 +307,10 @@ export function createBattleFromRoster(
   config: BattleModeConfig,
   rng: RngFn = defaultRng,
   unlockedCodexIds?: string[],
+  reputation?: PlayerReputation,
 ): { state: BattleState; events: BattleEvent[] } {
   const activeParty = partyUnits.slice(0, 4);
-  const statCtx: StatPipelineContext = { partyUnits: activeParty, unlockedCodexIds };
+  const statCtx: StatPipelineContext = { partyUnits: activeParty, unlockedCodexIds, reputation };
   const allies: BattleUnit[] = activeParty.map((ru, index) => {
     const stats = computeRosterUnitStats(ru, statCtx);
     const hp = Math.max(1, Math.min(stats.maxHp, ru.hp > 0 ? ru.hp : stats.maxHp));
@@ -306,6 +322,7 @@ export function createBattleFromRoster(
       title: ru.title,
       faction: ru.faction,
       quality: ru.quality ?? 'common',
+      innateTraitId: ru.innateTraitId,
       side: 'ally',
       slotIndex: index,
       isHero: ru.isHero,
@@ -413,6 +430,7 @@ export function createBattle(
   inventory: Record<string, number>,
   rng: RngFn = defaultRng,
   unlockedCodexIds?: string[],
+  reputation?: PlayerReputation,
 ): { state: BattleState; events: BattleEvent[] } {
   const stage = getStageDef(stageId);
   return createBattleFromRoster(
@@ -428,6 +446,7 @@ export function createBattle(
     },
     rng,
     unlockedCodexIds,
+    reputation,
   );
 }
 
@@ -438,6 +457,7 @@ export function createTowerBattle(
   inventory: Record<string, number>,
   rng: RngFn = defaultRng,
   unlockedCodexIds?: string[],
+  reputation?: PlayerReputation,
 ): { state: BattleState; events: BattleEvent[] } {
   const floorDef = getTowerFloorDef(floor);
   return createBattleFromRoster(
@@ -454,6 +474,7 @@ export function createTowerBattle(
     },
     rng,
     unlockedCodexIds,
+    reputation,
   );
 }
 

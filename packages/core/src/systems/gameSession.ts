@@ -6,6 +6,7 @@ import {
   MAX_UNIT_STAR,
 } from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
+import { getEncounterDef, pickRandomEncounter } from '../data/encounters.js';
 import { getItemDef, ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
 import { getSkillMasteryMeta } from '../data/mastery.js';
@@ -18,6 +19,11 @@ import { getSkillDef } from '../data/skills.js';
 import { ALL_STAGES, getStageDef } from '../data/stages.js';
 import { STORY_SCENES } from '../data/story.js';
 import { getTowerFloorDef } from '../data/tower.js';
+import {
+  getInnateTraitDef,
+  getInnateTraitRarityRank,
+  rollInnateTrait,
+} from '../data/traits.js';
 import { getUnitTemplate } from '../data/units.js';
 import type {
   BattleReward,
@@ -61,6 +67,7 @@ export function instantiateFollower(
   level: number,
   originTag: string,
   qualityOverride?: QualityTier,
+  innateTraitId?: string,
 ): RosterUnit {
   const tpl = getUnitTemplate(templateId);
   const unit: RosterUnit = {
@@ -82,6 +89,7 @@ export function instantiateFollower(
     growthPerLevel: { ...tpl.growthPerLevel },
     skillIds: [...tpl.skillIds],
     equipment: {},
+    innateTraitId,
     appearance: { ...tpl.appearance },
     originTag,
   };
@@ -183,6 +191,9 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     wanderingMerchant: null,
     pendingStoryId: null,
     unlockedCodexIds: [],
+    pendingEncounterId: null,
+    encounterCharges: 1,
+    recentEncounterIds: [],
   };
 }
 
@@ -196,7 +207,7 @@ function registerCodexUnit(state: GameState, templateId: string): void {
   }
 }
 
-/** 计算角色在当前存档语境下的真实五维（含星级、装备、无双被动、当前出战羁绊与名将谱图鉴加成） */
+/** 计算角色在当前存档语境下的真实五维（含星级、先天特性、装备、无双被动、当前出战羁绊、名将谱图鉴与声望侠名光环） */
 export function computeUnitStatsInGame(state: GameState, unit: RosterUnit) {
   const partyUnits = state.partyIds
     .map((id) => state.roster.find((u) => u.uid === id))
@@ -204,6 +215,7 @@ export function computeUnitStatsInGame(state: GameState, unit: RosterUnit) {
   return computeRosterUnitStats(unit, {
     partyUnits,
     unlockedCodexIds: state.unlockedCodexIds,
+    reputation: state.reputation,
   });
 }
 
@@ -523,6 +535,17 @@ export function fuseDuplicateUnit(
   state.roster = state.roster.filter((u) => u.uid !== fodderUid);
   const gainStars = Math.max(1, 1 + (fodder.star ?? 0));
   target.star = Math.min(MAX_UNIT_STAR, curStar + gainStars);
+
+  // 合魄时若素材拥有更稀有（或主力尚无）的先天特性，自动择优传承高稀有特性
+  let inheritedTraitName: string | null = null;
+  if (
+    fodder.innateTraitId &&
+    getInnateTraitRarityRank(fodder.innateTraitId) > getInnateTraitRarityRank(target.innateTraitId)
+  ) {
+    target.innateTraitId = fodder.innateTraitId;
+    inheritedTraitName = getInnateTraitDef(fodder.innateTraitId)?.name ?? null;
+  }
+
   registerCodexUnit(state, target.templateId);
 
   const afterStats = computeUnitStatsInGame(state, target);
@@ -533,9 +556,9 @@ export function fuseDuplicateUnit(
   return {
     state,
     ok: true,
-    message: `★ 合魄成功！【${target.name}】晋升至 ★${target.star}（全属性大幅提升${
-      returnedEq > 0 ? `，已退还 ${returnedEq} 件装备` : ''
-    }）！`,
+    message: `★ 合魄成功！【${target.name}】晋升至 ★${target.star}${
+      inheritedTraitName ? `，并传承先天特性【${inheritedTraitName}】` : ''
+    }${returnedEq > 0 ? `（退还 ${returnedEq} 件装备）` : ''}！`,
   };
 }
 
@@ -933,6 +956,13 @@ export function applyBattleVictory(
   firstClear: boolean;
   masteryNotes: string[];
   merchantNotice?: string;
+  capturedWithTraits: Array<{
+    templateId: string;
+    name: string;
+    level: number;
+    innateTraitId?: string;
+  }>;
+  triggeredEncounterId?: string;
 } {
   const state = deepClone(prev);
   const stage = getStageDef(stageId);
@@ -1002,14 +1032,33 @@ export function applyBattleVictory(
     totalCaptures: 0,
     totalRefineUpgrades: 0,
   };
+  const capturedWithTraits: Array<{
+    templateId: string;
+    name: string;
+    level: number;
+    innateTraitId?: string;
+  }> = [];
   for (const cap of reward.capturedUnits) {
-    const follower = instantiateFollower(cap.templateId, cap.level, `于「${stage.name}」招降`);
+    const traitId = rollInnateTrait(rng);
+    const follower = instantiateFollower(
+      cap.templateId,
+      cap.level,
+      `于「${stage.name}」招降`,
+      undefined,
+      traitId,
+    );
     state.roster.push(follower);
     registerCodexUnit(state, follower.templateId);
     state.questStats.totalCaptures += 1;
     if (state.partyIds.length < MAX_PARTY_SIZE) {
       state.partyIds.push(follower.uid);
     }
+    capturedWithTraits.push({
+      templateId: cap.templateId,
+      name: cap.name,
+      level: cap.level,
+      innateTraitId: traitId,
+    });
   }
 
   state.questStats.stageClearCounts[stageId] =
@@ -1061,8 +1110,25 @@ export function applyBattleVictory(
     merchantNotice = `✨ 奇遇！【${spawned.name}】现身【${getRegionDef(spawned.regionId).name}】，携打折珍宝停留 ${spawned.remainingBattles} 场战斗！`;
   }
 
+  // 战后累积免费游历江湖次数（上限 3 次），无主线首通剧情时 35% 概率顺带触发随机江湖微奇遇
+  state.encounterCharges = Math.min(3, (state.encounterCharges ?? 0) + 1);
+  let triggeredEncounterId: string | undefined;
+  if (!state.pendingStoryId && !state.pendingEncounterId && rng() <= 0.35) {
+    const picked = pickRandomEncounter(state.recentEncounterIds ?? [], rng);
+    state.pendingEncounterId = picked.id;
+    triggeredEncounterId = picked.id;
+  }
+
   state.updatedAt = Date.now();
-  return { state, leveledUpNames, firstClear, masteryNotes, merchantNotice };
+  return {
+    state,
+    leveledUpNames,
+    firstClear,
+    masteryNotes,
+    merchantNotice,
+    capturedWithTraits,
+    triggeredEncounterId,
+  };
 }
 
 /** 结算「过关斩将 · 爬塔」单层胜利：推进历史最高层数、累计经验与技能熟练度、每 5 层首通发放稀缺洗髓丹里程碑 */
@@ -1582,4 +1648,112 @@ export function getListingsWithAlerts(
     listing,
     alert: evaluateListingFraud(listing),
   }));
+}
+
+/** 主动在江湖页面游历触发一条随机微奇遇（优先消耗胜仗累积的免费次数，次数为 0 时可花 80 铜打听消息） */
+export function triggerManualEncounter(
+  prev: GameState,
+  rng: RngFn = () => Math.random(),
+): { state: GameState; ok: boolean; encounterId?: string; message: string } {
+  const state = deepClone(prev);
+  if (state.pendingEncounterId && getEncounterDef(state.pendingEncounterId)) {
+    return {
+      state,
+      ok: true,
+      encounterId: state.pendingEncounterId,
+      message: '你正好有一桩江湖奇遇尚未抉择！',
+    };
+  }
+
+  const charges = state.encounterCharges ?? 0;
+  const paidFee = charges > 0 ? 0 : 80;
+  if (paidFee > 0 && state.gold < paidFee) {
+    return {
+      state,
+      ok: false,
+      message: '暂无免费游历机会，打听江湖消息需 80 铜钱（或打赢一场主线战免费获得 1 次机会）！',
+    };
+  }
+
+  if (charges > 0) {
+    state.encounterCharges = charges - 1;
+  } else {
+    state.gold -= paidFee;
+  }
+
+  const picked = pickRandomEncounter(state.recentEncounterIds ?? [], rng);
+  state.pendingEncounterId = picked.id;
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    encounterId: picked.id,
+    message:
+      paidFee > 0
+        ? `打听江湖奇闻花费 ${paidFee} 铜，偶遇【${picked.title}】！`
+        : `游历江湖，偶遇【${picked.title}】！`,
+  };
+}
+
+/** 结算江湖微奇遇的抉择结果，发放铜钱、物资与三维声望并清空待处理奇遇标记 */
+export function applyEncounterChoice(
+  prev: GameState,
+  encounterId: string,
+  optionId: string,
+  rng: RngFn = () => Math.random(),
+): {
+  state: GameState;
+  ok: boolean;
+  message: string;
+  epilogue?: string;
+  goldDelta?: number;
+  items?: Array<{ itemId: string; quantity: number }>;
+  reputationDelta?: Partial<GameState['reputation']>;
+} {
+  const state = deepClone(prev);
+  const enc = getEncounterDef(encounterId);
+  if (!enc) {
+    return { state, ok: false, message: '未找到对应的江湖奇遇。' };
+  }
+  const opt = enc.options.find((o) => o.id === optionId);
+  if (!opt) {
+    return { state, ok: false, message: '无效的奇遇选项。' };
+  }
+
+  const cost = opt.costGold ?? 0;
+  if (cost > 0 && state.gold < cost) {
+    return { state, ok: false, message: `铜钱不足！该抉择需要 ${cost} 铜钱。` };
+  }
+  if (cost > 0) {
+    state.gold -= cost;
+  }
+
+  const outcome = opt.resolve(rng);
+  const netGold = (outcome.goldDelta ?? 0) - cost;
+  if (outcome.goldDelta) {
+    state.gold = Math.max(0, state.gold + outcome.goldDelta);
+  }
+  for (const it of outcome.items ?? []) {
+    state.inventory[it.itemId] = (state.inventory[it.itemId] ?? 0) + it.quantity;
+  }
+  state.reputation = state.reputation ?? { benevolence: 0, prestige: 0, wisdom: 0 };
+  if (outcome.reputationDelta) {
+    state.reputation.benevolence += outcome.reputationDelta.benevolence ?? 0;
+    state.reputation.prestige += outcome.reputationDelta.prestige ?? 0;
+    state.reputation.wisdom += outcome.reputationDelta.wisdom ?? 0;
+  }
+
+  state.pendingEncounterId = null;
+  state.recentEncounterIds = [...(state.recentEncounterIds ?? []), enc.id].slice(-6);
+  state.updatedAt = Date.now();
+
+  return {
+    state,
+    ok: true,
+    message: `奇遇【${enc.title}】已结算！`,
+    epilogue: outcome.epilogue,
+    goldDelta: netGold,
+    items: outcome.items,
+    reputationDelta: outcome.reputationDelta,
+  };
 }

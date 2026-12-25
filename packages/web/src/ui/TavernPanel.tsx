@@ -23,6 +23,7 @@ import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import {
   FACTION_STYLE,
   FactionBadge,
+  InnateTraitBadge,
   QUALITY_STYLE,
   QualityBadge,
 } from '../components/FactionBadge.js';
@@ -501,6 +502,7 @@ export function TavernPanel() {
                       <span className="rounded bg-[#2b221c] px-1.5 py-0.5 text-[11px] font-bold text-[#f4d58d] tabular-nums">
                         Lv.{unit.level}
                       </span>
+                      <InnateTraitBadge traitId={unit.innateTraitId} compact />
                       {canFuseStar && (
                         <span className="rounded bg-[#b8332a] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
                           可合魄升星

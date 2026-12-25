@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useGameStore } from './stores/useGameStore.js';
+import { EncounterModal } from './ui/EncounterModal.js';
 import { StoryModal } from './ui/StoryModal.js';
 import { TitleScreen } from './ui/TitleScreen.js';
 import { TownHub } from './ui/TownHub.js';
@@ -30,6 +31,9 @@ export function App() {
 
       {/* 剧情对话剧场（拜师双盗贼 / 揭穿黑心摊主 / 九天玄女终章伏笔） */}
       <StoryModal />
+
+      {/* 动态随机江湖微奇遇弹窗 */}
+      <EncounterModal />
 
       {/* 轻量高清顶部 Toast 反馈 */}
       {toast && (

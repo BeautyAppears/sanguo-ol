@@ -2,6 +2,7 @@ import {
   accumulateAutoTowerRun,
   advanceEnemyTurn,
   applyBattleVictory,
+  applyEncounterChoice,
   applyPartyDefeatInjury,
   applyStoryChoice,
   applyTowerVictory,
@@ -42,6 +43,7 @@ import {
   swapPartySlots,
   switchCurrentRegion,
   togglePartyMember,
+  triggerManualEncounter,
   unequipSlotFromUnit,
   type AutoTowerRunSummary,
   type BattleCommand,
@@ -49,6 +51,7 @@ import {
   type EquipSlot,
   type GameState,
   type HeroClassId,
+  type PlayerReputation,
   type RegionId,
   type SaveSlotSummary,
 } from '@sanguo/core';
@@ -85,11 +88,18 @@ export interface BattleSummaryModal {
   gold: number;
   exp: number;
   items: Array<{ itemId: string; quantity: number }>;
-  capturedUnits: Array<{ templateId: string; name: string; level: number }>;
+  capturedUnits: Array<{
+    templateId: string;
+    name: string;
+    level: number;
+    innateTraitId?: string;
+  }>;
   leveledUpNames: string[];
   masteryNotes?: string[];
   merchantNotice?: string;
   postStoryId?: string;
+  /** 战后随机触发的江湖微奇遇 ID */
+  pendingEncounterId?: string;
   /** 自动连爬结束时的多层累计汇总 */
   autoTowerRun?: AutoTowerRunSummary;
   /** 自动连爬停止原因，便于提示玩家下一步操作 */
@@ -107,6 +117,8 @@ interface GameStore {
   saveError: string | null;
   autoSaveRevision: number;
   activeStoryId: string | null;
+  /** 当前弹出的动态江湖微奇遇 ID */
+  activeEncounterId: string | null;
   /** 战前对峙/奇遇剧情结束后自动衔接开战的关卡 ID */
   pendingBattleStageId: string | null;
   toast: { id: number; text: string; tone: 'info' | 'success' | 'warn' } | null;
@@ -146,6 +158,19 @@ interface GameStore {
   openStory: (storyId: string) => void;
   doStoryChoice: (sceneId: string, optionId: string) => string | undefined;
   finishStory: (rematchAfterStrangerGift?: boolean) => void;
+  doTriggerRoamingEncounter: () => void;
+  doResolveEncounterChoice: (
+    encounterId: string,
+    optionId: string,
+  ) =>
+    | {
+        epilogue: string;
+        goldDelta?: number;
+        items?: Array<{ itemId: string; quantity: number }>;
+        reputationDelta?: Partial<PlayerReputation>;
+      }
+    | undefined;
+  closeEncounter: () => void;
 
   // 城镇系统操作
   doRestAtTavern: () => void;
@@ -394,11 +419,12 @@ export const useGameStore = create<GameStore>((set, get) => {
           gold: nextBattle.reward.gold,
           exp: nextBattle.reward.exp,
           items: nextBattle.reward.items,
-          capturedUnits: nextBattle.reward.capturedUnits,
+          capturedUnits: settled.capturedWithTraits,
           leveledUpNames: settled.leveledUpNames,
           masteryNotes: settled.masteryNotes,
           merchantNotice: settled.merchantNotice,
           postStoryId: settled.firstClear ? stageDef.postStoryId : undefined,
+          pendingEncounterId: settled.triggeredEncounterId,
         },
       });
       persistAutoSave(settled.state);
@@ -457,6 +483,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     saveError: null,
     autoSaveRevision: storageAdapter.readAutoRevision(),
     activeStoryId: null,
+    activeEncounterId: null,
     pendingBattleStageId: null,
     toast: null,
 
@@ -700,6 +727,38 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
       set({ activeStoryId: null, pendingBattleStageId: null });
     },
+
+    doTriggerRoamingEncounter: () => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = triggerManualEncounter(gs);
+      if (!res.ok || !res.encounterId) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state, activeEncounterId: res.encounterId });
+      persistAutoSave(res.state);
+    },
+
+    doResolveEncounterChoice: (encounterId, optionId) => {
+      const gs = get().gameState;
+      if (!gs) return undefined;
+      const res = applyEncounterChoice(gs, encounterId, optionId);
+      if (!res.ok || !res.epilogue) {
+        get().notify(res.message, 'warn');
+        return undefined;
+      }
+      set({ gameState: res.state });
+      persistAutoSave(res.state);
+      return {
+        epilogue: res.epilogue,
+        goldDelta: res.goldDelta,
+        items: res.items,
+        reputationDelta: res.reputationDelta,
+      };
+    },
+
+    closeEncounter: () => set({ activeEncounterId: null }),
 
     doRestAtTavern: () => {
       const gs = get().gameState;
@@ -1041,7 +1100,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
       clearPendingBattleTimers();
-      const { state } = createBattle(party, stageId, gs.inventory, undefined, gs.unlockedCodexIds);
+      const { state } = createBattle(
+        party,
+        stageId,
+        gs.inventory,
+        undefined,
+        gs.unlockedCodexIds,
+        gs.reputation,
+      );
       const defaultTarget = pickDefaultEnemyTarget(state);
       set({
         screen: 'battle',
@@ -1084,7 +1150,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       clearPendingBattleTimers();
       const autoClimb = Boolean(options?.autoClimb);
       const continueRun = Boolean(options?.continueRun);
-      const { state } = createTowerBattle(party, floor, gs.inventory, undefined, gs.unlockedCodexIds);
+      const { state } = createTowerBattle(
+        party,
+        floor,
+        gs.inventory,
+        undefined,
+        gs.unlockedCodexIds,
+        gs.reputation,
+      );
       const defaultTarget = pickDefaultEnemyTarget(state);
       set((s) => ({
         screen: 'battle',
@@ -1251,6 +1324,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         summary?.outcome === 'victory'
           ? (summary.postStoryId ?? gs?.pendingStoryId ?? undefined)
           : undefined;
+      const pendingEnc =
+        !postStory && summary?.outcome === 'victory'
+          ? (summary.pendingEncounterId ?? gs?.pendingEncounterId ?? undefined)
+          : undefined;
       set((s) => ({
         screen: 'town',
         townTab: targetTab ?? s.townTab,
@@ -1263,6 +1340,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         autoTowerRun: null,
         autoTowerNextFloor: null,
         activeStoryId: postStory ?? null,
+        activeEncounterId: pendingEnc ?? null,
       }));
     },
 
@@ -1284,6 +1362,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         rested.inventory,
         undefined,
         rested.unlockedCodexIds,
+        rested.reputation,
       );
       const defaultTarget = pickDefaultEnemyTarget(state);
       set({

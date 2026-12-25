@@ -100,6 +100,14 @@ export function TownHomeScene() {
   const unclaimedLetters = getUnlockedMentorLetters(gameState).filter(
     (l) => !gameState.claimedLetterIds.includes(l.id),
   ).length;
+  const encounterReadyCount =
+    (gameState.pendingEncounterId ? 1 : 0) + (gameState.encounterCharges ?? 0);
+  const mentorBadge =
+    unclaimedLetters > 0
+      ? unclaimedLetters
+      : encounterReadyCount > 0
+        ? '奇遇'
+        : undefined;
   const hasScamAlert =
     !gameState.flags.scamMerchantExposed &&
     gameState.marketListings.some((l) => l.isScamEasterEgg && !l.exposed && !l.sold);
@@ -144,13 +152,13 @@ export function TownHomeScene() {
     {
       id: 'mentor',
       title: '飞鸽江湖',
-      sub: '传书补给',
+      sub: encounterReadyCount > 0 ? '奇遇可游历' : '传书补给',
       xPct: 81,
       yPct: 41,
       icon: Mail,
       plateCls: 'border-[#e5c176]/85 bg-[#1b2738]/90 text-[#f8fafc]',
-      badge: unclaimedLetters > 0 ? unclaimedLetters : undefined,
-      badgeTone: 'rose',
+      badge: mentorBadge,
+      badgeTone: unclaimedLetters > 0 ? 'rose' : 'amber',
       onClick: () => setTownTab('mentor'),
     },
     {

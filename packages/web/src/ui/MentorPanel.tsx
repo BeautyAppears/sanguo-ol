@@ -1,8 +1,15 @@
-import { getUnlockedMentorLetters, ITEMS, UNIT_TEMPLATES, type MentorLetter } from '@sanguo/core';
+import {
+  computeReputationBonus,
+  getUnlockedMentorLetters,
+  ITEMS,
+  UNIT_TEMPLATES,
+  type MentorLetter,
+} from '@sanguo/core';
 import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Gift,
   HeartHandshake,
   Mail,
@@ -31,7 +38,7 @@ function summarizeGift(letter: MentorLetter): string {
  * - 【师徒殿】预留未来联机真实拜师/收徒系统，并在单机下永久铭刻新手村《陌路赠贼》无名侠客纪念碑文
  */
 export function MentorPanel() {
-  const { gameState, doClaimMentorLetter, openStory } = useGameStore();
+  const { gameState, doClaimMentorLetter, doTriggerRoamingEncounter, openStory } = useGameStore();
   const [subTab, setSubTab] = useState<GuildSubTab>('letters');
   const [openLetterId, setOpenLetterId] = useState<string | null>(null);
 
@@ -61,42 +68,98 @@ export function MentorPanel() {
   };
 
   const rep = gameState.reputation ?? { benevolence: 0, prestige: 0, wisdom: 0 };
+  const repAura = computeReputationBonus(rep);
+  const encounterCharges = gameState.encounterCharges ?? 0;
+  const hasPendingEncounter = Boolean(gameState.pendingEncounterId);
 
   return (
     <div className="space-y-3">
-      {/* 顶栏名片 + 双页签 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d8c8a8] bg-[#fcf8ee] px-3.5 py-2.5 shadow-sm">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="rounded-xl border-2 border-[#c68b2c] bg-[#fffaf0] p-0.5">
-            <ChibiAvatar appearance={UNIT_TEMPLATES.wei_xunyou.appearance} size={44} />
+      {/* 顶栏名片 + 主动游历江湖寻奇遇入口 */}
+      <div className="space-y-2.5 rounded-2xl border border-[#d8c8a8] bg-[#fcf8ee] p-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="rounded-xl border-2 border-[#c68b2c] bg-[#fffaf0] p-0.5">
+              <ChibiAvatar appearance={UNIT_TEMPLATES.wei_xunyou.appearance} size={42} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-title truncate text-base text-[#1e1915]">飞鸽江湖 · 侠名与奇遇</h2>
+              <p className="truncate text-[11px] text-[#5c4f41]">
+                游历抉择涨三维声望，达标自动激活全队常驻光环！
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h2 className="font-title truncate text-base text-[#1e1915]">江湖百晓生 · 飞鸽与师徒殿</h2>
-            <p className="truncate text-xs text-[#5c4f41] tabular-nums">
-              仁义 {rep.benevolence} · 威望 {rep.prestige} · 智谋 {rep.wisdom}
-            </p>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={doTriggerRoamingEncounter}
+              className="inline-flex items-center gap-1 rounded-xl bg-[#b8332a] px-3 py-1.5 text-xs font-extrabold text-white shadow active:scale-95 tabular-nums"
+            >
+              <Compass className="h-3.5 w-3.5 text-[#fde047]" />
+              {hasPendingEncounter
+                ? '继续奇遇'
+                : encounterCharges > 0
+                  ? `游历奇遇(${encounterCharges}免)`
+                  : '打听奇遇(80铜)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => openStory('prologue_mentor')}
+              className="rounded-xl border border-[#c2ae89] bg-[#efe5cf] px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
+            >
+              序章
+            </button>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {subTab === 'letters' && unclaimedLetters.length > 1 && (
-            <button
-              type="button"
-              onClick={handleClaimAll}
-              className="inline-flex items-center gap-1 rounded-xl bg-[#b8332a] px-3 py-1.5 text-xs font-bold text-white shadow active:scale-95"
-            >
-              <Gift className="h-3.5 w-3.5" />
-              全领 ({unclaimedLetters.length})
-            </button>
-          )}
+        {/* 三维江湖声望与全队侠名光环进度 */}
+        <div className="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
+          {repAura.tiers.map((t) => {
+            const pct = t.nextThreshold
+              ? Math.min(100, Math.round((t.value / t.nextThreshold) * 100))
+              : 100;
+            const barCls =
+              t.key === 'benevolence'
+                ? 'bg-emerald-600'
+                : t.key === 'prestige'
+                  ? 'bg-[#b8332a]'
+                  : 'bg-indigo-600';
+            return (
+              <div
+                key={t.key}
+                className="rounded-xl border border-[#e3d5ba] bg-white px-2 py-1.5"
+              >
+                <div className="flex items-center justify-between gap-1 font-extrabold text-[#1e1915]">
+                  <span>
+                    {t.name}
+                    {t.tier > 0 ? `·${t.tier}阶` : ''}
+                  </span>
+                  <span className="text-[10px] text-[#7a542e]">
+                    {t.value}
+                    {t.nextThreshold ? `/${t.nextThreshold}` : '满'}
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#ece2cd]">
+                  <div className={`h-full transition-all ${barCls}`} style={{ width: `${pct}%` }} />
+                </div>
+                <div className="mt-1 truncate text-[10px] font-bold text-[#2a6f4e]">
+                  {t.bonusText}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {subTab === 'letters' && unclaimedLetters.length > 1 && (
           <button
             type="button"
-            onClick={() => openStory('prologue_mentor')}
-            className="rounded-xl border border-[#c2ae89] bg-[#efe5cf] px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
+            onClick={handleClaimAll}
+            className="flex w-full items-center justify-center gap-1 rounded-xl bg-[#2a6f4e] py-1.5 text-xs font-extrabold text-white shadow-sm active:scale-[0.99]"
           >
-            重温序章
+            <Gift className="h-3.5 w-3.5" />
+            一键领取全部 {unclaimedLetters.length} 封官方传书补给
           </button>
-        </div>
+        )}
       </div>
 
       {/* 江湖传书 / 师徒殿 切换 */}

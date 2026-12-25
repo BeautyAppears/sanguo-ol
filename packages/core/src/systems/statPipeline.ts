@@ -4,17 +4,20 @@ import {
   computeCodexBonus,
   getStarStatMultiplier,
 } from '../data/bonds.js';
+import { computeReputationBonus } from '../data/encounters.js';
 import { ITEMS } from '../data/items.js';
 import { getQualityMeta } from '../data/quality.js';
 import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
-import type { BaseStats, EquipSlot, QualityTier, RosterUnit } from '../types/index.js';
+import { getInnateTraitDef } from '../data/traits.js';
+import type { BaseStats, EquipSlot, PlayerReputation, QualityTier, RosterUnit } from '../types/index.js';
 
 const ALL_EQUIP_SLOTS: EquipSlot[] = ['weapon', 'helmet', 'armor', 'bracer', 'boots'];
 
-/** 属性管线上下文：用于叠加当前出战羁绊与名将谱图鉴常驻加成 */
+/** 属性管线上下文：用于叠加当前出战羁绊、名将谱图鉴与三维声望侠名光环加成 */
 export interface StatPipelineContext {
   partyUnits?: RosterUnit[];
   unlockedCodexIds?: string[];
+  reputation?: PlayerReputation;
 }
 
 /** 属性修饰器管线插件签名：面向坐骑、阵营羁绊、图鉴与称号加成提供零侵入扩展点 */
@@ -66,7 +69,14 @@ const applyPassiveTalentPlugin: StatModifierPlugin = (stats, unit) => {
   }
 };
 
-/** 阵营共鸣 + 名将情缘羁绊 + 群雄名将谱图鉴加成插件 */
+/** 先天特性属性加成插件（招降随机觉醒的珍品/奇才/天命特性） */
+const applyInnateTraitPlugin: StatModifierPlugin = (stats, unit) => {
+  const trait = getInnateTraitDef(unit.innateTraitId);
+  if (!trait) return;
+  applyPercentBonusToStats(stats, trait.statPct);
+};
+
+/** 阵营共鸣 + 名将情缘羁绊 + 群雄名将谱 + 三维声望侠名光环插件 */
 const applyBondsAndCodexPlugin: StatModifierPlugin = (stats, unit, ctx) => {
   if (!ctx) return;
   // 只有处于出战阵型中的角色享受阵营与情缘羁绊共鸣
@@ -84,10 +94,15 @@ const applyBondsAndCodexPlugin: StatModifierPlugin = (stats, unit, ctx) => {
       });
     }
   }
+  if (ctx.reputation) {
+    const { totalPct } = computeReputationBonus(ctx.reputation);
+    applyPercentBonusToStats(stats, totalPct);
+  }
 };
 
 const DEFAULT_STAT_PLUGINS: StatModifierPlugin[] = [
   applyStarPlugin,
+  applyInnateTraitPlugin,
   applyEquipmentPlugin,
   applyPassiveTalentPlugin,
   applyBondsAndCodexPlugin,

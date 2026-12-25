@@ -1,4 +1,5 @@
-import type { Faction, QualityTier, StatusType } from '@sanguo/core';
+import { getInnateTraitDef, type Faction, type QualityTier, type StatusType } from '@sanguo/core';
+import { Sparkles } from 'lucide-react';
 
 export const FACTION_STYLE: Record<
   Faction,
@@ -114,3 +115,33 @@ export const STATUS_DISPLAY: Record<StatusType, { name: string; cls: string }> =
   attackUp: { name: '鼓舞', cls: 'bg-yellow-500 text-slate-950' },
   shield: { name: '护盾', cls: 'bg-sky-500 text-slate-950' },
 };
+
+/** 野外招降先天特性高辨识度徽章（珍品蓝 / 奇才紫 / 天命鎏金） */
+export function InnateTraitBadge({
+  traitId,
+  compact = false,
+}: {
+  traitId?: string | null;
+  compact?: boolean;
+}) {
+  const trait = getInnateTraitDef(traitId);
+  if (!trait) return null;
+  const cls =
+    trait.rarity === 'legendary'
+      ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 ring-1 ring-amber-300'
+      : trait.rarity === 'epic'
+        ? 'bg-purple-600 text-white'
+        : 'bg-sky-600 text-white';
+
+  return (
+    <span
+      title={`${trait.name}：${trait.summary}`}
+      className={`inline-flex shrink-0 items-center gap-0.5 rounded font-extrabold leading-none ${
+        compact ? 'px-1 py-0.5 text-[9px]' : 'px-1.5 py-0.5 text-[11px]'
+      } ${cls}`}
+    >
+      {trait.rarity === 'legendary' && <Sparkles className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} />}
+      {trait.name}
+    </span>
+  );
+}

@@ -1,4 +1,4 @@
-import type { BattleEvent, BattleState } from '@sanguo/core';
+import { pickBattleOpeningBanter, type BattleEvent, type BattleState } from '@sanguo/core';
 import Phaser from 'phaser';
 import { READY_CHIBI_KEYS } from '../chibiAssets.js';
 import { applyRetinaCamera, getLogicalSize } from '../config.js';
@@ -265,6 +265,18 @@ export class BattleScene extends Phaser.Scene {
         );
         chibi.setDepth(Math.round(pos.y));
         this.unitMap.set(unit.uid, chibi);
+      }
+
+      // 新开战局时播放 1~2 句三国宿命对话气泡（轻量不阻塞任何战斗操作）
+      const banters = pickBattleOpeningBanter(state);
+      for (const line of banters) {
+        this.time.delayedCall(line.delayMs, () => {
+          if (!this.scene || !this.scene.isActive() || this.lastBattleId !== state.battleId) return;
+          const speaker = this.unitMap.get(line.unitUid);
+          if (speaker) {
+            this.spawnSpeechBubble(speaker.homeX, speaker.homeY, line.text, 1);
+          }
+        });
       }
     }
 

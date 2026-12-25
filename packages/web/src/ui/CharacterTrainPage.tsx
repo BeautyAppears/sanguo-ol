@@ -2,6 +2,8 @@ import {
   computeUnitStatsInGame,
   EQUIP_SLOTS,
   getEffectiveSkillDef,
+  getInnateTraitDef,
+  getInnateTraitRarityRank,
   getLockedSignatureSkills,
   getMasteryApexNote,
   getMaxActiveSkillSlots,
@@ -32,7 +34,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
-import { FactionBadge, QUALITY_STYLE, QualityBadge } from '../components/FactionBadge.js';
+import {
+  FactionBadge,
+  InnateTraitBadge,
+  QUALITY_STYLE,
+  QualityBadge,
+} from '../components/FactionBadge.js';
 import { scoreEquipmentItem, useGameStore } from '../stores/useGameStore.js';
 
 type TrainTab = 'equip' | 'refine' | 'star' | 'skills';
@@ -214,6 +221,7 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                 <span className="shrink-0 rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#fde047] tabular-nums">
                   Lv.{unit.level}
                 </span>
+                <InnateTraitBadge traitId={unit.innateTraitId} compact />
               </div>
               <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] font-bold leading-none tabular-nums sm:text-xs">
                 <span className="text-emerald-300">生 {stats.maxHp}</span>
@@ -640,8 +648,20 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                 </div>
 
                 <p className="text-xs text-[#5c4f41]">
-                  消耗驿馆寄存中的同名随从为其升星（每星永久 +6% 生/气/攻/防、+2% 速度，素材穿戴的装备自动退回背包）。
+                  消耗驿馆寄存中的同名随从为其升星（每星永久 +6% 生/气/攻/防、+2% 速度，若素材拥有更稀有的先天特性将自动传承！）。
                 </p>
+
+                {unit.innateTraitId && getInnateTraitDef(unit.innateTraitId) && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/75 px-3 py-2 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-[#5c3d15]">当前先天特性：</span>
+                      <InnateTraitBadge traitId={unit.innateTraitId} />
+                    </div>
+                    <span className="font-bold text-[#2a6f4e]">
+                      {getInnateTraitDef(unit.innateTraitId)?.summary}
+                    </span>
+                  </div>
+                )}
 
                 {star >= MAX_UNIT_STAR ? (
                   <div className="rounded-xl bg-amber-50 p-3 text-center text-xs font-extrabold text-amber-900">
@@ -653,30 +673,47 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    {duplicateFodders.map((fodder) => (
-                      <div
-                        key={fodder.uid}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#e5d8bd] bg-[#fffaf0] px-3 py-2"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ChibiAvatar appearance={fodder.appearance} size={32} />
-                          <div className="min-w-0 text-xs">
-                            <div className="truncate font-bold text-[#1e1915]">
-                              {fodder.name} Lv.{fodder.level}
-                              {(fodder.star ?? 0) > 0 ? ` ★${fodder.star}` : ''}
-                            </div>
-                            <div className="text-[11px] text-[#7a6855]">{fodder.originTag ?? '驿馆寄存'}</div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => doFuseDuplicateUnit(unit.uid, fodder.uid)}
-                          className="shrink-0 rounded-lg bg-[#2a6f4e] px-3 py-1.5 text-xs font-extrabold text-white active:scale-95"
+                    {duplicateFodders.map((fodder) => {
+                      const willInheritTrait =
+                        Boolean(fodder.innateTraitId) &&
+                        getInnateTraitRarityRank(fodder.innateTraitId) >
+                          getInnateTraitRarityRank(unit.innateTraitId);
+                      return (
+                        <div
+                          key={fodder.uid}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[#e5d8bd] bg-[#fffaf0] px-3 py-2"
                         >
-                          合魄升至 ★{Math.min(MAX_UNIT_STAR, star + 1 + (fodder.star ?? 0))}
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex min-w-0 items-center gap-2">
+                            <ChibiAvatar appearance={fodder.appearance} size={32} />
+                            <div className="min-w-0 text-xs">
+                              <div className="flex flex-wrap items-center gap-1 font-bold text-[#1e1915]">
+                                <span className="truncate">
+                                  {fodder.name} Lv.{fodder.level}
+                                  {(fodder.star ?? 0) > 0 ? ` ★${fodder.star}` : ''}
+                                </span>
+                                <InnateTraitBadge traitId={fodder.innateTraitId} compact />
+                              </div>
+                              <div className="text-[11px] text-[#7a6855]">
+                                {willInheritTrait ? (
+                                  <span className="font-extrabold text-[#2a6f4e]">
+                                    ★ 合魄将传承更稀有的先天特性！
+                                  </span>
+                                ) : (
+                                  fodder.originTag ?? '驿馆寄存'
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => doFuseDuplicateUnit(unit.uid, fodder.uid)}
+                            className="shrink-0 rounded-lg bg-[#2a6f4e] px-3 py-1.5 text-xs font-extrabold text-white active:scale-95"
+                          >
+                            合魄升至 ★{Math.min(MAX_UNIT_STAR, star + 1 + (fodder.star ?? 0))}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
