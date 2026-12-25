@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers Static Assets 部署配置（同时兼容传统 Cloudflare Pages）
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sanguo-ol",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./packages/web/dist",
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -97,17 +97,20 @@ pnpm build      # 生产环境打包构建（产物位于 packages/web/dist）
 
 ---
 
-## 免费在线托管（推荐 Cloudflare Pages）
+## 免费在线托管（推荐 Cloudflare Workers / Pages）
 
-本项目为纯前端静态应用，零后端服务成本，推荐使用 **GitHub + Cloudflare Pages** 自动部署：
+本项目为纯前端静态应用，零后端服务成本，已同时兼容新版 **Cloudflare Workers (Static Assets)** 与传统 **Cloudflare Pages**：
 
-1. 将仓库推送至 GitHub（已内置 `.github/workflows/ci.yml` 自动跑类型检查、单元测试与构建）。
-2. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** 选择本仓库。
-3. 填写构建配置：
-   - **Build command**：`pnpm build`
-   - **Build output directory**：`packages/web/dist`
-   - **Environment variables**：`NODE_VERSION` = `20`
-4. 保存并部署；之后每次推送到 `main` 分支都会自动构建发布（已通过 `packages/web/public/_headers` 配好静态资源长效缓存策略）。
+- **方式 A（新版 Cloudflare Workers，默认入口最省心）**：
+  1. 将仓库推送至 GitHub（已内置 `.github/workflows/ci.yml` 自动跑类型检查、单元测试与构建）。
+  2. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → 选择本仓库（仓库根目录已内置 `wrangler.jsonc` 自动指向 `packages/web/dist`）。
+  3. 填写：
+     - **Build command**：`pnpm build`
+     - **Deploy command**：`npx wrangler deploy`
+- **方式 B（传统 Cloudflare Pages）**：
+  - 切换进入 **Pages** → 关联本仓库 → **Build command**：`pnpm build`，**Build output directory**：`packages/web/dist`。
+
+*(仓库已通过 `packages/web/public/_headers` 配好静态资源长效缓存；建议绑定自定义域名以获得更稳定的国内访问体验。)*
 
 > 测试提示：线上环境默认隐藏 GM 按钮，如需快速调试全游戏内容，可连续点击主城顶栏左上角侠名 **5 次**，或访问网址后追加 `?gm=1` 进入存档页打开 GM 控制台。
 
