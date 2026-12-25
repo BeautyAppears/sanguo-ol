@@ -1,3 +1,9 @@
+import {
+  applyPercentBonusToStats,
+  computeActivePartyBonds,
+  computeCodexBonus,
+  getStarStatMultiplier,
+} from '../data/bonds.js';
 import { ITEMS } from '../data/items.js';
 import { getQualityMeta } from '../data/quality.js';
 import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
@@ -5,13 +11,29 @@ import type { BaseStats, EquipSlot, QualityTier, RosterUnit } from '../types/ind
 
 const ALL_EQUIP_SLOTS: EquipSlot[] = ['weapon', 'helmet', 'armor', 'bracer', 'boots'];
 
-/** 属性修饰器管线插件签名：面向未来坐骑、阵营羁绊、称号加成提供零侵入扩展点 */
-export type StatModifierPlugin = (stats: BaseStats, unit: RosterUnit) => void;
+/** 属性管线上下文：用于叠加当前出战羁绊与名将谱图鉴常驻加成 */
+export interface StatPipelineContext {
+  partyUnits?: RosterUnit[];
+  unlockedCodexIds?: string[];
+}
+
+/** 属性修饰器管线插件签名：面向坐骑、阵营羁绊、图鉴与称号加成提供零侵入扩展点 */
+export type StatModifierPlugin = (stats: BaseStats, unit: RosterUnit, ctx?: StatPipelineContext) => void;
 
 /** 凡品~无双最多携带 3 个主动绝技（不含普攻），晋升【神品】解锁第 4 个主动绝技槽！ */
 export function getMaxActiveSkillSlots(quality: QualityTier | undefined): number {
   return quality === 'legendary' ? 4 : 3;
 }
+
+const applyStarPlugin: StatModifierPlugin = (stats, unit) => {
+  if (!unit.star || unit.star <= 0) return;
+  const mul = getStarStatMultiplier(unit.star);
+  stats.maxHp = Math.round(stats.maxHp * mul.main);
+  stats.maxMp = Math.round(stats.maxMp * mul.main);
+  stats.atk = Math.round(stats.atk * mul.main);
+  stats.def = Math.round(stats.def * mul.main);
+  stats.spd = Math.round(stats.spd * mul.spd);
+};
 
 const applyEquipmentPlugin: StatModifierPlugin = (stats, unit) => {
   const eqMap: Partial<Record<EquipSlot, string>> = {
@@ -44,24 +66,41 @@ const applyPassiveTalentPlugin: StatModifierPlugin = (stats, unit) => {
   }
 };
 
-/** 预留坐骑加成插槽：未来接入坐骑库后直接在此读取 unit.mountId 即可全局生效 */
-const applyMountPluginPlaceholder: StatModifierPlugin = (_stats, _unit) => {
-  // 未来坐骑系统按 unit.mountId 叠加速度与属性加成
+/** 阵营共鸣 + 名将情缘羁绊 + 群雄名将谱图鉴加成插件 */
+const applyBondsAndCodexPlugin: StatModifierPlugin = (stats, unit, ctx) => {
+  if (!ctx) return;
+  // 只有处于出战阵型中的角色享受阵营与情缘羁绊共鸣
+  if (ctx.partyUnits && ctx.partyUnits.some((u) => u.uid === unit.uid)) {
+    const { totalPct } = computeActivePartyBonds(ctx.partyUnits);
+    applyPercentBonusToStats(stats, totalPct);
+  }
+  if (ctx.unlockedCodexIds && ctx.unlockedCodexIds.length > 0) {
+    const codex = computeCodexBonus(ctx.unlockedCodexIds);
+    if (codex.hpAtkDefPct > 0) {
+      applyPercentBonusToStats(stats, {
+        maxHp: codex.hpAtkDefPct,
+        atk: codex.hpAtkDefPct,
+        def: codex.hpAtkDefPct,
+      });
+    }
+  }
 };
 
 const DEFAULT_STAT_PLUGINS: StatModifierPlugin[] = [
+  applyStarPlugin,
   applyEquipmentPlugin,
   applyPassiveTalentPlugin,
-  applyMountPluginPlaceholder,
+  applyBondsAndCodexPlugin,
 ];
 
 /**
  * 统一可扩展属性计算管线：
- * (基础 + 等级成长) × 品质倍率 -> [五槽装备插件] -> [无双被动插件] -> [预留坐骑/羁绊插件]
+ * (基础 + 等级成长) × 品质倍率 -> [同名升星插件] -> [五槽装备插件] -> [无双被动插件] -> [阵营/名将羁绊 & 图鉴插件]
  */
 export function runStatPipeline(
   unit: RosterUnit,
   extraPlugins: StatModifierPlugin[] = [],
+  ctx?: StatPipelineContext,
 ): BaseStats {
   const levelOffset = Math.max(0, unit.level - 1);
   const qMul = getQualityMeta(unit.quality).statMultiplier;
@@ -77,7 +116,7 @@ export function runStatPipeline(
   };
 
   for (const plugin of [...DEFAULT_STAT_PLUGINS, ...extraPlugins]) {
-    plugin(stats, unit);
+    plugin(stats, unit, ctx);
   }
   return stats;
 }

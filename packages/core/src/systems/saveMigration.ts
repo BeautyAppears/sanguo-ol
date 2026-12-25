@@ -1,3 +1,4 @@
+import { CODEX_UNIT_IDS, MAX_UNIT_STAR } from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
 import { ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
@@ -7,7 +8,7 @@ import type { EquipSlot, GameState, HeroClassId, QualityTier, RosterUnit } from 
 import { deepClone } from '../utils/clone.js';
 import { runStatPipeline } from './statPipeline.js';
 
-export const CURRENT_SAVE_VERSION = 4;
+export const CURRENT_SAVE_VERSION = 5;
 
 const VALID_HERO_CLASSES = new Set<string>(Object.keys(HERO_CLASSES));
 const VALID_QUALITIES = new Set<QualityTier>(['common', 'fine', 'rare', 'epic', 'legendary']);
@@ -66,6 +67,10 @@ export function normalizeRosterUnit(raw: RosterUnit, topLevelClassId?: unknown):
   if (typeof unit.refinementLuck !== 'number' || Number.isNaN(unit.refinementLuck)) {
     unit.refinementLuck = 0;
   }
+  unit.star =
+    typeof unit.star === 'number' && Number.isFinite(unit.star)
+      ? Math.max(0, Math.min(MAX_UNIT_STAR, Math.floor(unit.star)))
+      : 0;
   unit.skillMastery =
     unit.skillMastery && typeof unit.skillMastery === 'object' ? unit.skillMastery : {};
   if (Array.isArray(unit.skillIds)) {
@@ -246,6 +251,19 @@ export function migrateSaveState(parsed: Partial<GameState>): GameState {
     normalizedRoster.some((u) => u.templateId === 'bandit_alpha') &&
     normalizedRoster.some((u) => u.templateId === 'bandit_beta');
 
+  // 向后兼容迁移名将谱图鉴：保留历史记录并自动回填当前名册中的所有非主将随从
+  const validCodexSet = new Set(CODEX_UNIT_IDS);
+  const codexSet = new Set<string>(
+    Array.isArray(parsed.unlockedCodexIds)
+      ? parsed.unlockedCodexIds.filter((id) => typeof id === 'string' && validCodexSet.has(id))
+      : [],
+  );
+  for (const unit of normalizedRoster) {
+    if (!unit.isHero && validCodexSet.has(unit.templateId)) {
+      codexSet.add(unit.templateId);
+    }
+  }
+
   const candidate: GameState = {
     ...(parsed as GameState),
     version: CURRENT_SAVE_VERSION,
@@ -299,6 +317,7 @@ export function migrateSaveState(parsed: Partial<GameState>): GameState {
       typeof parsed.pendingStoryId === 'string' && parsed.pendingStoryId.trim()
         ? parsed.pendingStoryId
         : null,
+    unlockedCodexIds: Array.from(codexSet),
     flags: {
       prologueCompleted: Boolean(parsed.flags?.prologueCompleted),
       mentorAdopted: Boolean(parsed.flags?.mentorAdopted),
@@ -311,6 +330,9 @@ export function migrateSaveState(parsed: Partial<GameState>): GameState {
         parsed.flags?.storyChoices && typeof parsed.flags.storyChoices === 'object'
           ? { ...parsed.flags.storyChoices }
           : {},
+      seenStoryIds: Array.isArray(parsed.flags?.seenStoryIds)
+        ? parsed.flags.seenStoryIds.filter((id): id is string => typeof id === 'string')
+        : [],
     },
   };
 

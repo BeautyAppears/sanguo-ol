@@ -9,7 +9,6 @@ import {
   MailOpen,
   Sparkles,
   Users,
-  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
@@ -267,31 +266,22 @@ export function MentorPanel() {
         </div>
       )}
 
-      {/* 展信浮窗 Modal */}
+      {/* 展信底部抽屉（取消右上角远距离 X，全部操作收拢到底部单手区） */}
       {activeLetter && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
           onClick={() => setOpenLetterId(null)}
         >
           <div
-            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border-2 border-[#c68b2c] bg-[#f6f0e2] text-[#1e1915] shadow-2xl"
+            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border-t-2 border-[#c68b2c] bg-[#f6f0e2] text-[#1e1915] shadow-2xl safe-bottom sm:rounded-2xl sm:border-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative shrink-0 border-b border-[#d8c8a8] bg-[#221c18] px-4 py-3 text-[#fdf6e3]">
-              <button
-                type="button"
-                aria-label="关闭书信"
-                onClick={() => setOpenLetterId(null)}
-                className="absolute right-2.5 top-2.5 rounded-lg border border-white/25 bg-white/10 p-1.5 text-white hover:bg-white/20 active:scale-95"
-              >
-                <X className="h-4 w-4" />
-              </button>
-              <div className="pr-10">
-                <h3 className="font-title text-base text-white sm:text-lg">{activeLetter.title}</h3>
-                <p className="mt-0.5 text-xs text-[#d6cbb7]">
-                  署名：{activeLetter.sender} · {activeLetter.unlockCondition}
-                </p>
-              </div>
+            <div className="shrink-0 border-b border-[#d8c8a8] bg-[#221c18] px-4 py-3 text-[#fdf6e3]">
+              <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-white/30 sm:hidden" />
+              <h3 className="font-title text-base text-white sm:text-lg">{activeLetter.title}</h3>
+              <p className="mt-0.5 text-xs text-[#d6cbb7]">
+                署名：{activeLetter.sender} · {activeLetter.unlockCondition}
+              </p>
             </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
@@ -348,29 +338,38 @@ export function MentorPanel() {
               )}
             </div>
 
-            {letters.length > 1 && (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#d8c8a8] bg-[#efe5cf] px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => stepLetter(-1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#c2ae89] bg-white px-3 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  上一封
-                </button>
-                <span className="text-xs font-bold text-[#5c4f41] tabular-nums">
-                  第 {activeIdx + 1} / {letters.length} 封
-                </span>
-                <button
-                  type="button"
-                  onClick={() => stepLetter(1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#c2ae89] bg-white px-3 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
-                >
-                  下一封
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            )}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#d8c8a8] bg-[#efe5cf] px-3 py-2.5">
+              <button
+                type="button"
+                onClick={() => setOpenLetterId(null)}
+                className="rounded-lg border border-[#c2ae89] bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#3d3227] active:scale-95"
+              >
+                关闭
+              </button>
+              {letters.length > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => stepLetter(-1)}
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-[#c2ae89] bg-white px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    上一封
+                  </button>
+                  <span className="text-xs font-bold text-[#5c4f41] tabular-nums">
+                    {activeIdx + 1}/{letters.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => stepLetter(1)}
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-[#c2ae89] bg-white px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
+                  >
+                    下一封
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

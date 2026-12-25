@@ -240,6 +240,8 @@ export interface RosterUnit {
   heroClassId?: HeroClassId;
   /** 角色品质（可通过洗髓丹升品，影响全局属性倍率） */
   quality: QualityTier;
+  /** 同名合魄星级（0~5 星，每星永久提升属性成长） */
+  star?: number;
   /** 洗髓失败积累的保底灵气值（0~100，满 100 下次必定升品成功） */
   refinementLuck: number;
   level: number;
@@ -350,7 +352,7 @@ export interface BattleState {
 
 export type BattleCommand =
   | { type: 'skill'; actorId: string; skillId: string; targetId?: string }
-  | { type: 'item'; actorId: string; itemId: string; targetId: string }
+  | { type: 'item'; actorId: string; itemId: string; targetId?: string }
   | { type: 'capture'; actorId: string; targetId: string; itemId?: string }
   | { type: 'defend'; actorId: string };
 
@@ -367,7 +369,7 @@ export type BattleEvent =
   | { type: 'status_tick'; targetId: string; status: StatusType; amount: number; killed?: boolean }
   | { type: 'boss_charge_start'; actorId: string; skillName: string; warningText: string; interruptibleBy: StatusType[] }
   | { type: 'boss_interrupted'; actorId: string; byActorId: string; status: StatusType; skillName: string }
-  | { type: 'item_used'; actorId: string; targetId: string; itemId: string; itemName: string; healHp?: number; healMp?: number; revived?: boolean }
+  | { type: 'item_used'; actorId: string; targetId: string; itemId: string; itemName: string; healHp?: number; healMp?: number; revived?: boolean; cleansed?: boolean }
   | { type: 'capture_attempt'; actorId: string; targetId: string; chance: number; success: boolean; targetName: string }
   | { type: 'defend'; actorId: string }
   | { type: 'battle_end'; outcome: 'victory' | 'defeat'; reward?: BattleReward }
@@ -396,7 +398,15 @@ export interface ItemDef {
   price: number;
   description: string;
   healHp?: number;
+  /** 按目标最大生命百分比回复（与固定 healHp 取较大值，防止后期大血量药效贬值） */
+  healHpPercent?: number;
   healMp?: number;
+  /** 按目标最大真气百分比回复（与固定 healMp 取较大值） */
+  healMpPercent?: number;
+  /** 是否作用于我方全体存活角色 */
+  targetAllAllies?: boolean;
+  /** 是否同步净化灼烧/破防/沉默等负面状态 */
+  cleanseDebuffs?: boolean;
   revive?: boolean;
   /** 招降符成功率加成 */
   captureBonus?: number;
@@ -483,8 +493,17 @@ export interface StorySceneDef {
   choice?: StoryChoiceDef;
 }
 
-/** 三国大地图城池区域 ID */
-export type RegionId = 'heifeng' | 'xiaopei' | 'hulao' | 'xuchang';
+/** 三国九章大地图城池区域 ID（一至九章完整打通直抵九天玄女终章） */
+export type RegionId =
+  | 'heifeng'
+  | 'xiaopei'
+  | 'hulao'
+  | 'xuchang'
+  | 'guandu'
+  | 'chibi'
+  | 'jingxiang'
+  | 'wuzhang'
+  | 'jiutian';
 
 export interface RegionDef {
   id: RegionId;
@@ -558,6 +577,8 @@ export interface StageDef {
   rewardGold: number;
   rewardExp: number;
   dropItems?: Array<{ itemId: string; quantity: number; chance: number }>;
+  /** 首次挑战本关前触发的战前对峙或中段抉择奇遇剧情 ID */
+  preStoryId?: string;
   /** 首次通关触发的剧情场景 ID */
   postStoryId?: string;
 }
@@ -619,6 +640,8 @@ export interface GameState {
     chapterOneCleared: boolean;
     /** 多分支剧情选择记录：choiceKey -> optionId */
     storyChoices: Record<string, string>;
+    /** 已阅览过的战前/奇遇剧情 ID（防止反复刷图时重复弹出） */
+    seenStoryIds?: string[];
   };
   /** 玩家解锁的称号列表 */
   titles: string[];
@@ -632,4 +655,6 @@ export interface GameState {
   wanderingMerchant?: WanderingMerchantState | null;
   /** 尚未完成抉择/阅读的待处理首通剧情 ID（持久化防刷新丢失分支奖励） */
   pendingStoryId?: string | null;
+  /** 【群雄名将谱】已点亮收服过的随从模板 ID 列表（遣散后依然永久保留图鉴加成） */
+  unlockedCodexIds?: string[];
 }

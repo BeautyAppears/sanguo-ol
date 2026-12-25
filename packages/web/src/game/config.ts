@@ -37,8 +37,8 @@ export function applyRetinaCamera(scene: Phaser.Scene): { width: number; height:
 /** 动态调整 Retina HiDPI 画布尺寸 */
 export function resizeBattlePhaser(game: Phaser.Game, cssWidth: number, cssHeight: number): void {
   const dpr = (game.registry.get('dpr') as number) || getPhaserDpr();
-  const physW = Math.max(300, Math.round(cssWidth * dpr));
-  const physH = Math.max(200, Math.round(cssHeight * dpr));
+  const physW = Math.max(1, Math.round(cssWidth * dpr));
+  const physH = Math.max(1, Math.round(cssHeight * dpr));
   game.scale.resize(physW, physH);
 }
 
@@ -50,8 +50,8 @@ export function mountBattlePhaser(
   requiredTextureKeys: string[],
 ): Phaser.Game {
   const dpr = getPhaserDpr();
-  const cssW = Math.max(300, Math.floor(parent.clientWidth || window.innerWidth || 390));
-  const cssH = Math.max(200, Math.floor(parent.clientHeight || 300));
+  const cssW = parent.clientWidth || window.innerWidth || 390;
+  const cssH = parent.clientHeight || 300;
 
   const createConfig = (rendererType: number): Phaser.Types.Core.GameConfig => ({
     type: rendererType,

@@ -1,6 +1,8 @@
 import {
+  accumulateAutoTowerRun,
   advanceEnemyTurn,
   applyBattleVictory,
+  applyPartyDefeatInjury,
   applyStoryChoice,
   applyTowerVictory,
   breakthroughSkillTier,
@@ -14,14 +16,19 @@ import {
   createBattle,
   createNewGameState,
   createTowerBattle,
+  dismissFollower,
   equipItemOnUnit,
   executeBattleCommand,
   exportSaveJson,
   exposeScamMerchant,
+  fuseDuplicateUnit,
   getActivePartyUnits,
   getStageDef,
+  hasCriticallyInjuredParty,
   importSaveJson,
   learnSkillBook,
+  markStorySeen,
+  movePartyMember,
   purchaseMarketListing,
   recordStageDefeat,
   refineUnitQuality,
@@ -29,9 +36,11 @@ import {
   restAtTavern,
   sellInventoryItem,
   studySkillWithMaterial,
+  swapPartySlots,
   switchCurrentRegion,
   togglePartyMember,
   unequipSlotFromUnit,
+  type AutoTowerRunSummary,
   type BattleCommand,
   type BattleState,
   type EquipSlot,
@@ -46,6 +55,7 @@ import { battleBus } from '../game/eventBus.js';
 
 export type MainScreen = 'title' | 'town' | 'battle';
 export type TownTab = 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
+export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train';
 export type SaveHealthStatus = 'saved' | 'failed' | 'conflict';
 
 export interface BattleSummaryModal {
@@ -62,17 +72,25 @@ export interface BattleSummaryModal {
   masteryNotes?: string[];
   merchantNotice?: string;
   postStoryId?: string;
+  /** 自动连爬结束时的多层累计汇总 */
+  autoTowerRun?: AutoTowerRunSummary;
+  /** 自动连爬停止原因，便于提示玩家下一步操作 */
+  autoTowerStopReason?: 'injured' | 'manual' | 'defeat';
 }
 
 interface GameStore {
   screen: MainScreen;
   townTab: TownTab;
+  townSubPage: TownSubPage;
+  trainUnitUid: string | null;
   gameState: GameState | null;
   saveSlots: SaveSlotSummary[];
   saveStatus: SaveHealthStatus;
   saveError: string | null;
   autoSaveRevision: number;
   activeStoryId: string | null;
+  /** 战前对峙/奇遇剧情结束后自动衔接开战的关卡 ID */
+  pendingBattleStageId: string | null;
   toast: { id: number; text: string; tone: 'info' | 'success' | 'warn' } | null;
 
   // 战斗相关状态
@@ -82,6 +100,12 @@ interface GameStore {
   isAnimating: boolean;
   battleSpeed: 1 | 2;
   autoBattle: boolean;
+  /** 爬塔自动连爬开关：开启后自动战斗并在每层获胜后自动进入下一层 */
+  autoTower: boolean;
+  /** 当前自动连爬累计战果 */
+  autoTowerRun: AutoTowerRunSummary | null;
+  /** 层间短暂过渡时即将自动进入的下一层编号 */
+  autoTowerNextFloor: number | null;
   selectedTargetId: string | null;
   battleSummary: BattleSummaryModal | null;
 
@@ -99,6 +123,8 @@ interface GameStore {
   returnToTitle: () => void;
 
   setTownTab: (tab: TownTab) => void;
+  openSubPage: (subPage: TownSubPage, trainUnitUid?: string | null) => void;
+  closeSubPage: () => void;
   openStory: (storyId: string) => void;
   doStoryChoice: (sceneId: string, optionId: string) => string | undefined;
   finishStory: (rematchAfterStrangerGift?: boolean) => void;
@@ -106,6 +132,10 @@ interface GameStore {
   // 城镇系统操作
   doRestAtTavern: () => void;
   doToggleParty: (uid: string) => void;
+  doMovePartySlot: (uid: string, delta: -1 | 1) => void;
+  doSwapPartySlots: (indexA: number, indexB: number) => void;
+  doFuseDuplicateUnit: (targetUid: string, fodderUid: string) => void;
+  doDismissFollower: (uid: string) => void;
   doEquipItem: (uid: string, itemId: string) => void;
   doUnequipSlot: (uid: string, slot: EquipSlot) => void;
   doRefineQuality: (uid: string) => void;
@@ -123,24 +153,30 @@ interface GameStore {
   doClaimSideQuest: (questId: string) => void;
 
   // 战斗控制
-  startStageBattle: (stageId: string) => void;
-  startTowerBattle: (floor: number) => void;
+  startStageBattle: (stageId: string, skipPreStory?: boolean) => void;
+  startTowerBattle: (
+    floor: number,
+    options?: { autoClimb?: boolean; continueRun?: boolean },
+  ) => void;
   onPhaserBattleReady: () => void;
   onPhaserBattleSynced: (battleId: string) => void;
   setSelectedTarget: (uid: string | null) => void;
   toggleBattleSpeed: () => void;
   toggleAutoBattle: () => void;
+  toggleAutoTower: () => void;
+  stopAutoTowerAndShowSummary: () => void;
   dispatchBattleCommand: (command: BattleCommand) => void;
   stepEnemyTurn: () => void;
-  closeBattleAndReturnTown: () => void;
+  closeBattleAndReturnTown: (targetTab?: TownTab) => void;
   retryCurrentStage: () => void;
 }
 
 let toastSeq = 1;
 let autoTimerId: number | null = null;
 let enemyTimerId: number | null = null;
+let nextTowerTimerId: number | null = null;
 
-function clearPendingBattleTimers(): void {
+function clearTurnTimers(): void {
   if (autoTimerId !== null) {
     window.clearTimeout(autoTimerId);
     autoTimerId = null;
@@ -148,6 +184,14 @@ function clearPendingBattleTimers(): void {
   if (enemyTimerId !== null) {
     window.clearTimeout(enemyTimerId);
     enemyTimerId = null;
+  }
+}
+
+function clearPendingBattleTimers(): void {
+  clearTurnTimers();
+  if (nextTowerTimerId !== null) {
+    window.clearTimeout(nextTowerTimerId);
+    nextTowerTimerId = null;
   }
 }
 
@@ -241,23 +285,74 @@ export const useGameStore = create<GameStore>((set, get) => {
           survivingAllies,
           nextBattle.skillUsageCounts,
         );
+        persistAutoSave(towerRes.state);
+
+        const curState = get();
+        const trackingAutoRun = curState.autoTower || curState.autoTowerRun !== null;
+        const nextRun = trackingAutoRun
+          ? accumulateAutoTowerRun(curState.autoTowerRun, {
+              floor: nextBattle.towerFloor,
+              gold: towerRes.gold,
+              exp: towerRes.exp,
+              items: towerRes.milestoneItems,
+              leveledUpNames: towerRes.leveledUpNames,
+              masteryNotes: towerRes.masteryNotes,
+            })
+          : null;
+
+        const hasInjured = hasCriticallyInjuredParty(towerRes.state);
+        if (curState.autoTower && !hasInjured) {
+          const nextFloor = nextBattle.towerFloor + 1;
+          set({
+            gameState: towerRes.state,
+            autoTowerRun: nextRun,
+            autoTowerNextFloor: nextFloor,
+            battleSummary: null,
+          });
+          clearPendingBattleTimers();
+          const transitionMs = curState.battleSpeed === 2 ? 550 : 950;
+          nextTowerTimerId = window.setTimeout(() => {
+            nextTowerTimerId = null;
+            const latest = get();
+            if (
+              !latest.autoTower ||
+              latest.screen !== 'battle' ||
+              latest.autoTowerNextFloor !== nextFloor
+            ) {
+              return;
+            }
+            latest.startTowerBattle(nextFloor, { autoClimb: true, continueRun: true });
+          }, transitionMs);
+          return;
+        }
+
+        // 重伤拦截或玩家手动关闭连爬：自动结束连爬并展示完整汇总战果
+        const stopReason: 'injured' | 'manual' | undefined = curState.autoTower
+          ? 'injured'
+          : nextRun && nextRun.floorsCleared > 1
+            ? 'manual'
+            : undefined;
         set({
           gameState: towerRes.state,
+          autoTower: false,
+          autoTowerRun: null,
+          autoTowerNextFloor: null,
           battleSummary: {
             outcome: 'victory',
             mode: 'tower',
             towerFloor: nextBattle.towerFloor,
             stageId: nextBattle.stageId,
             stageName: nextBattle.stageName,
-            gold: towerRes.gold,
-            exp: towerRes.exp,
-            items: towerRes.milestoneItems,
+            gold: nextRun ? nextRun.gold : towerRes.gold,
+            exp: nextRun ? nextRun.exp : towerRes.exp,
+            items: nextRun ? nextRun.items : towerRes.milestoneItems,
             capturedUnits: [],
-            leveledUpNames: towerRes.leveledUpNames,
-            masteryNotes: towerRes.masteryNotes,
+            leveledUpNames: nextRun ? nextRun.leveledUpNames : towerRes.leveledUpNames,
+            masteryNotes: nextRun ? nextRun.masteryNotes : towerRes.masteryNotes,
+            autoTowerRun: nextRun ?? undefined,
+            autoTowerStopReason: stopReason,
           },
         });
-        persistAutoSave(towerRes.state);
         return;
       }
 
@@ -290,28 +385,43 @@ export const useGameStore = create<GameStore>((set, get) => {
       persistAutoSave(settled.state);
     } else if (nextBattle.phase === 'defeat') {
       const gs = get().gameState;
-      if (gs && nextBattle.mode === 'stage') {
-        const defeatRes = recordStageDefeat(gs, nextBattle.stageId);
-        set({ gameState: defeatRes.state });
-        persistAutoSave(defeatRes.state);
-        if (defeatRes.triggeredStrangerGift) {
-          set({ activeStoryId: 'hidden_stranger_gift', battleSummary: null });
-          return;
+      if (gs) {
+        if (nextBattle.mode === 'stage') {
+          const defeatRes = recordStageDefeat(gs, nextBattle.stageId);
+          set({ gameState: defeatRes.state });
+          persistAutoSave(defeatRes.state);
+          if (defeatRes.triggeredStrangerGift) {
+            set({ activeStoryId: 'hidden_stranger_gift', battleSummary: null });
+            return;
+          }
+        } else {
+          // 爬塔/演武战败同样重伤撤回，必须回驿馆免费休整
+          const injured = applyPartyDefeatInjury(gs);
+          set({ gameState: injured });
+          persistAutoSave(injured);
         }
       }
 
+      const priorRun = nextBattle.mode === 'tower' ? get().autoTowerRun : null;
+      const hadAutoTower = nextBattle.mode === 'tower' && (get().autoTower || priorRun !== null);
       set({
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
         battleSummary: {
           outcome: 'defeat',
           mode: nextBattle.mode,
           towerFloor: nextBattle.towerFloor,
           stageId: nextBattle.stageId,
           stageName: nextBattle.stageName,
-          gold: 0,
-          exp: 0,
-          items: [],
+          gold: priorRun?.gold ?? 0,
+          exp: priorRun?.exp ?? 0,
+          items: priorRun?.items ?? [],
           capturedUnits: [],
-          leveledUpNames: [],
+          leveledUpNames: priorRun?.leveledUpNames ?? [],
+          masteryNotes: priorRun?.masteryNotes,
+          autoTowerRun: priorRun ?? undefined,
+          autoTowerStopReason: hadAutoTower ? 'defeat' : undefined,
         },
       });
     }
@@ -320,12 +430,15 @@ export const useGameStore = create<GameStore>((set, get) => {
   return {
     screen: 'title',
     townTab: 'stages',
+    townSubPage: 'none',
+    trainUnitUid: null,
     gameState: null,
     saveSlots: [],
     saveStatus: 'saved',
     saveError: null,
     autoSaveRevision: storageAdapter.readAutoRevision(),
     activeStoryId: null,
+    pendingBattleStageId: null,
     toast: null,
 
     battle: null,
@@ -333,6 +446,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     isAnimating: false,
     battleSpeed: 1,
     autoBattle: false,
+    autoTower: false,
+    autoTowerRun: null,
+    autoTowerNextFloor: null,
     selectedTargetId: null,
     battleSummary: null,
 
@@ -362,6 +478,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         battle: null,
         syncedBattleId: null,
         battleSummary: null,
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
       });
       persistAutoSave(fresh, true);
       await get().refreshSlots();
@@ -386,6 +505,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         battle: null,
         syncedBattleId: null,
         battleSummary: null,
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
         saveStatus: 'saved',
         saveError: null,
         autoSaveRevision: storageAdapter.readAutoRevision(),
@@ -447,6 +569,9 @@ export const useGameStore = create<GameStore>((set, get) => {
           battle: null,
           syncedBattleId: null,
           battleSummary: null,
+          autoTower: false,
+          autoTowerRun: null,
+          autoTowerNextFloor: null,
           saveStatus: saveRes.ok ? 'saved' : 'failed',
           saveError: saveRes.ok ? null : saveRes.errorMessage,
           autoSaveRevision: saveRes.ok ? saveRes.revision : get().autoSaveRevision,
@@ -475,11 +600,22 @@ export const useGameStore = create<GameStore>((set, get) => {
         syncedBattleId: null,
         battleSummary: null,
         isAnimating: false,
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
       });
       void get().refreshSlots();
     },
 
-    setTownTab: (tab) => set({ townTab: tab }),
+    setTownTab: (tab) => set({ townTab: tab, townSubPage: 'none' }),
+
+    openSubPage: (subPage, trainUnitUid) =>
+      set((s) => ({
+        townSubPage: subPage,
+        trainUnitUid: trainUnitUid !== undefined ? trainUnitUid : s.trainUnitUid,
+      })),
+
+    closeSubPage: () => set({ townSubPage: 'none' }),
 
     openStory: (storyId) => set({ activeStoryId: storyId }),
 
@@ -530,11 +666,20 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
       if (gameState && activeStoryId && gameState.pendingStoryId === activeStoryId) {
         const cleared = clearPendingStory(gameState, activeStoryId);
-        set({ gameState: cleared, activeStoryId: null });
+        set({ gameState: cleared, activeStoryId: null, pendingBattleStageId: null });
         persistAutoSave(cleared);
         return;
       }
-      set({ activeStoryId: null });
+
+      const queuedStageId = get().pendingBattleStageId;
+      if (gameState && activeStoryId && queuedStageId) {
+        const seenState = markStorySeen(gameState, activeStoryId);
+        set({ gameState: seenState, activeStoryId: null, pendingBattleStageId: null });
+        persistAutoSave(seenState);
+        get().startStageBattle(queuedStageId, true);
+        return;
+      }
+      set({ activeStoryId: null, pendingBattleStageId: null });
     },
 
     doRestAtTavern: () => {
@@ -554,6 +699,56 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ gameState: res.state });
       if (persistAutoSave(res.state)) {
         get().notify(res.message, 'info');
+      }
+    },
+
+    doMovePartySlot: (uid, delta) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = movePartyMember(gs, uid, delta);
+      if (!res.ok) return;
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'info');
+      }
+    },
+
+    doSwapPartySlots: (indexA, indexB) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = swapPartySlots(gs, indexA, indexB);
+      if (!res.ok) return;
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'info');
+      }
+    },
+
+    doFuseDuplicateUnit: (targetUid, fodderUid) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = fuseDuplicateUnit(gs, targetUid, fodderUid);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'success');
+      }
+    },
+
+    doDismissFollower: (uid) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = dismissFollower(gs, uid);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'success');
       }
     },
 
@@ -755,7 +950,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
     },
 
-    startStageBattle: (stageId) => {
+    startStageBattle: (stageId, skipPreStory = false) => {
       const gs = get().gameState;
       if (!gs) return;
       const party = getActivePartyUnits(gs);
@@ -763,23 +958,44 @@ export const useGameStore = create<GameStore>((set, get) => {
         get().notify('请先在驿馆编入出战角色！', 'warn');
         return;
       }
+      // 重伤拦截：战败后未回驿馆免费休整则一键引导前往驿馆
+      if (hasCriticallyInjuredParty(gs)) {
+        set({ screen: 'town', townTab: 'tavern', townSubPage: 'none' });
+        get().notify('全队尚处战败重伤（1血），请先在【驿馆】点击免费休整后再出征！', 'warn');
+        return;
+      }
+      // 首次挑战配置了战前对峙/中段抉择奇遇的关卡时，先播放沉浸式战前剧场再自动无缝开战
+      const stageDef = getStageDef(stageId);
+      const seenList = gs.flags.seenStoryIds ?? [];
+      if (!skipPreStory && stageDef.preStoryId && !seenList.includes(stageDef.preStoryId)) {
+        set({
+          activeStoryId: stageDef.preStoryId,
+          pendingBattleStageId: stageId,
+          townSubPage: 'none',
+        });
+        return;
+      }
       clearPendingBattleTimers();
-      const { state } = createBattle(party, stageId, gs.inventory);
+      const { state } = createBattle(party, stageId, gs.inventory, undefined, gs.unlockedCodexIds);
       const defaultTarget = pickDefaultEnemyTarget(state);
       set({
         screen: 'battle',
+        townSubPage: 'none',
+        pendingBattleStageId: null,
         battle: state,
         syncedBattleId: null,
         isAnimating: false,
         selectedTargetId: defaultTarget,
         battleSummary: null,
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
       });
-      // 若 Phaser 已挂载（如奇遇后直接再战），立即通知同步；同步完成后由 onPhaserBattleSynced 统一调度首回合
       battleBus.emit('battle:sync', state);
       battleBus.emit('battle:selectTarget', defaultTarget);
     },
 
-    startTowerBattle: (floor) => {
+    startTowerBattle: (floor, options) => {
       const gs = get().gameState;
       if (!gs) return;
       const party = getActivePartyUnits(gs);
@@ -787,21 +1003,37 @@ export const useGameStore = create<GameStore>((set, get) => {
         get().notify('请先在驿馆编入出战角色！', 'warn');
         return;
       }
+      if (hasCriticallyInjuredParty(gs)) {
+        clearPendingBattleTimers();
+        set({
+          screen: 'town',
+          townTab: 'tavern',
+          townSubPage: 'none',
+          autoTower: false,
+          autoTowerRun: null,
+          autoTowerNextFloor: null,
+        });
+        get().notify('全队尚处战败重伤，请先在【驿馆】免费休整后再来爬塔！', 'warn');
+        return;
+      }
       clearPendingBattleTimers();
-      const rested = restAtTavern(gs);
-      persistAutoSave(rested);
-      const { state } = createTowerBattle(getActivePartyUnits(rested), floor, rested.inventory);
+      const autoClimb = Boolean(options?.autoClimb);
+      const continueRun = Boolean(options?.continueRun);
+      const { state } = createTowerBattle(party, floor, gs.inventory, undefined, gs.unlockedCodexIds);
       const defaultTarget = pickDefaultEnemyTarget(state);
-      set({
-        gameState: rested,
+      set((s) => ({
         screen: 'battle',
+        townSubPage: 'none',
         battle: state,
         syncedBattleId: null,
         isAnimating: false,
         selectedTargetId: defaultTarget,
         battleSummary: null,
-      });
-      // 修复 #6：绝不在场景就绪前提前启动首回合定时器，统一等 Phaser 发 phaser:battleSynced 后再调度
+        autoTower: autoClimb,
+        autoBattle: autoClimb ? true : s.autoBattle,
+        autoTowerRun: continueRun ? s.autoTowerRun : null,
+        autoTowerNextFloor: null,
+      }));
       battleBus.emit('battle:sync', state);
       battleBus.emit('battle:selectTarget', defaultTarget);
     },
@@ -837,11 +1069,65 @@ export const useGameStore = create<GameStore>((set, get) => {
         'info',
       );
       const { battle } = get();
-      if (next && battle) {
+      if (battle && (next || battle.phase === 'enemy_turn')) {
         scheduleTurnIfSynced(battle);
       } else {
-        clearPendingBattleTimers();
+        clearTurnTimers();
       }
+    },
+
+    toggleAutoTower: () => {
+      const st = get();
+      if (!st.battle || st.battle.mode !== 'tower') return;
+      if (st.autoTower) {
+        if (st.autoTowerNextFloor !== null) {
+          st.stopAutoTowerAndShowSummary();
+          return;
+        }
+        set({ autoTower: false });
+        get().notify('已关闭自动连爬，当前层结束后将停留在结算界面', 'info');
+        return;
+      }
+      // 开启自动连爬时同步打开智能自动战斗，真正一键托管攀塔
+      set({ autoTower: true, autoBattle: true });
+      get().notify('已开启自动连爬（自动战斗并逐层推进，重伤/战败自动停爬汇总）', 'success');
+      scheduleTurnIfSynced(st.battle);
+    },
+
+    stopAutoTowerAndShowSummary: () => {
+      const st = get();
+      if (nextTowerTimerId !== null) {
+        window.clearTimeout(nextTowerTimerId);
+        nextTowerTimerId = null;
+      }
+      const run = st.autoTowerRun;
+      const battle = st.battle;
+      if (st.autoTowerNextFloor !== null && run && battle) {
+        set({
+          autoTower: false,
+          autoTowerNextFloor: null,
+          autoTowerRun: null,
+          battleSummary: {
+            outcome: 'victory',
+            mode: 'tower',
+            towerFloor: run.lastClearedFloor,
+            stageId: battle.stageId,
+            stageName: battle.stageName,
+            gold: run.gold,
+            exp: run.exp,
+            items: run.items,
+            capturedUnits: [],
+            leveledUpNames: run.leveledUpNames,
+            masteryNotes: run.masteryNotes,
+            autoTowerRun: run,
+            autoTowerStopReason: 'manual',
+          },
+        });
+        get().notify(`已停止自动连爬，停留在第 ${run.lastClearedFloor} 层战果汇总`, 'info');
+        return;
+      }
+      set({ autoTower: false, autoTowerNextFloor: null });
+      get().notify('已停止自动连爬，当前层打完后将暂停', 'info');
     },
 
     dispatchBattleCommand: (command) => {
@@ -892,7 +1178,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
     },
 
-    closeBattleAndReturnTown: () => {
+    closeBattleAndReturnTown: (targetTab) => {
       clearPendingBattleTimers();
       const summary = get().battleSummary;
       const gs = get().gameState;
@@ -900,14 +1186,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         summary?.outcome === 'victory'
           ? (summary.postStoryId ?? gs?.pendingStoryId ?? undefined)
           : undefined;
-      set({
+      set((s) => ({
         screen: 'town',
+        townTab: targetTab ?? s.townTab,
+        townSubPage: 'none',
         battle: null,
         syncedBattleId: null,
         battleSummary: null,
         isAnimating: false,
+        autoTower: false,
+        autoTowerRun: null,
+        autoTowerNextFloor: null,
         activeStoryId: postStory ?? null,
-      });
+      }));
     },
 
     retryCurrentStage: () => {
@@ -922,7 +1213,13 @@ export const useGameStore = create<GameStore>((set, get) => {
       const currentStageId = currentBattle.stageId;
       const rested = restAtTavern(gs);
       persistAutoSave(rested);
-      const { state } = createBattle(getActivePartyUnits(rested), currentStageId, rested.inventory);
+      const { state } = createBattle(
+        getActivePartyUnits(rested),
+        currentStageId,
+        rested.inventory,
+        undefined,
+        rested.unlockedCodexIds,
+      );
       const defaultTarget = pickDefaultEnemyTarget(state);
       set({
         gameState: rested,

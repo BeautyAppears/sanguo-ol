@@ -16,7 +16,6 @@ import {
   Sparkles,
   Sword,
   Watch,
-  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { FactionBadge, QUALITY_STYLE, QualityBadge } from '../components/FactionBadge.js';
@@ -237,26 +236,19 @@ export function InventorySavePanel() {
         </div>
       </section>
 
-      {/* 物品详情浮窗 */}
+      {/* 物品详情底部抽屉（点上方暗区或底部大按钮秒关，告别右上角远距离 X） */}
       {selectedEntry && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
           onClick={() => setSelectedItemId(null)}
         >
           <div
-            className="relative w-full max-w-md rounded-2xl border-2 border-[#c68b2c] bg-[#fcf8ee] p-5 text-[#1e1915] shadow-2xl"
+            className="w-full max-w-md rounded-t-2xl border-t-2 border-[#c68b2c] bg-[#fcf8ee] p-4 pb-5 text-[#1e1915] shadow-2xl safe-bottom sm:rounded-2xl sm:border-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              aria-label="关闭物品详情"
-              onClick={() => setSelectedItemId(null)}
-              className="absolute right-3 top-3 rounded-lg border border-[#d8c8a8] bg-white p-1.5 text-[#5c4f41] active:scale-95"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#cbb794] sm:hidden" />
 
-            <div className="flex items-center gap-3 pr-10">
+            <div className="flex items-center gap-3">
               <div
                 className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 ${(QUALITY_STYLE[selectedEntry.item.quality ?? 'common'] ?? QUALITY_STYLE.common).ringCls}`}
               >

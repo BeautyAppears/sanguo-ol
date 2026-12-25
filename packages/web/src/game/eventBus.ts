@@ -7,11 +7,20 @@ export interface PlayBatchPayload {
   onComplete: () => void;
 }
 
+export interface TargetHighlightPayload {
+  enemyId: string | null;
+  allyId: string | null;
+}
+
 type EventMap = {
   'battle:sync': BattleState;
   'battle:playBatch': PlayBatchPayload;
   'battle:selectTarget': string | null;
+  /** 同时同步战场上的敌方红圈与友方绿圈选中态 */
+  'battle:selectTargets': TargetHighlightPayload;
   'phaser:unitClicked': string;
+  /** 长按战场角色（用于查阅敌人完整信息，避免单击误弹遮挡） */
+  'phaser:unitLongPressed': string;
   'phaser:ready': void;
   /** 本场指定 battleId 的所有角色立绘与舞台单位已就绪，可安全接收指令与调度首回合 */
   'phaser:battleSynced': string;
@@ -56,6 +65,7 @@ class TypedBattleBus {
     this.listeners.delete('battle:sync');
     this.listeners.delete('battle:playBatch');
     this.listeners.delete('battle:selectTarget');
+    this.listeners.delete('battle:selectTargets');
   }
 }
 

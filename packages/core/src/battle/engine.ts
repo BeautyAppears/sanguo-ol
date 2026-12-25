@@ -1,3 +1,4 @@
+import { computeActivePartyBonds } from '../data/bonds.js';
 import { getItemDef, ITEMS } from '../data/items.js';
 import { getEffectiveSkillDef, getSkillMasteryMeta } from '../data/mastery.js';
 import { getSkillDef } from '../data/skills.js';
@@ -5,7 +6,7 @@ import { getStageDef } from '../data/stages.js';
 import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
 import { getTowerFloorDef } from '../data/tower.js';
 import { getUnitTemplate } from '../data/units.js';
-import { runStatPipeline } from '../systems/statPipeline.js';
+import { runStatPipeline, type StatPipelineContext } from '../systems/statPipeline.js';
 import { deepClone } from '../utils/clone.js';
 import type {
   BaseStats,
@@ -15,6 +16,7 @@ import type {
   BattleReward,
   BattleState,
   BattleUnit,
+  ItemDef,
   RosterUnit,
   SkillDef,
   SkillMasteryTier,
@@ -26,9 +28,9 @@ export type RngFn = () => number;
 
 const defaultRng: RngFn = () => Math.random();
 
-/** 统一走可插拔属性修饰器管线（基础成长 × 品质 → 五槽装备 → 无双被动 → 预留坐骑/羁绊） */
-export function computeRosterUnitStats(unit: RosterUnit): BaseStats {
-  return runStatPipeline(unit);
+/** 统一走可插拔属性修饰器管线（基础成长 × 品质 → 同名升星 → 五槽装备 → 无双被动 → 阵营/名将羁绊 & 图鉴） */
+export function computeRosterUnitStats(unit: RosterUnit, ctx?: StatPipelineContext): BaseStats {
+  return runStatPipeline(unit, [], ctx);
 }
 
 function getActiveUnitTalent(unit: BattleUnit) {
@@ -39,12 +41,19 @@ function getActiveUnitTalent(unit: BattleUnit) {
 function computeTemplateStats(templateId: string, level: number): BaseStats {
   const tpl = getUnitTemplate(templateId);
   const levelOffset = Math.max(0, level - 1);
+  // 中后期敌方护卫/精英（Lv.8+）引入平滑战阵体魄加成，缩小与 BOSS 的血量断层，同时 100% 保持第一章 Lv.1~7 数值锁死
+  const highLvl = Math.max(0, level - 7);
+  const nonBossHpMul = !tpl.isBoss && highLvl > 0 ? 1 + Math.min(1.9, highLvl * 0.068) : 1;
+  const nonBossDefMul = !tpl.isBoss && highLvl > 0 ? 1 + Math.min(0.6, highLvl * 0.022) : 1;
+  // 中后期主线 BOSS（Lv.15+）补足合理速度曲线，防止低十余级靠单件金鞋无脑全队超速逃课
+  const bossSpdBonus = tpl.isBoss && level >= 15 ? Math.round((level - 14) * 1.15) : 0;
+
   return {
-    maxHp: tpl.baseStats.maxHp + tpl.growthPerLevel.maxHp * levelOffset,
+    maxHp: Math.round((tpl.baseStats.maxHp + tpl.growthPerLevel.maxHp * levelOffset) * nonBossHpMul),
     maxMp: tpl.baseStats.maxMp + tpl.growthPerLevel.maxMp * levelOffset,
     atk: tpl.baseStats.atk + tpl.growthPerLevel.atk * levelOffset,
-    def: tpl.baseStats.def + tpl.growthPerLevel.def * levelOffset,
-    spd: tpl.baseStats.spd + tpl.growthPerLevel.spd * levelOffset,
+    def: Math.round((tpl.baseStats.def + tpl.growthPerLevel.def * levelOffset) * nonBossDefMul),
+    spd: tpl.baseStats.spd + tpl.growthPerLevel.spd * levelOffset + bossSpdBonus,
   };
 }
 
@@ -282,9 +291,12 @@ export function createBattleFromRoster(
   inventory: Record<string, number>,
   config: BattleModeConfig,
   rng: RngFn = defaultRng,
+  unlockedCodexIds?: string[],
 ): { state: BattleState; events: BattleEvent[] } {
-  const allies: BattleUnit[] = partyUnits.slice(0, 4).map((ru, index) => {
-    const stats = computeRosterUnitStats(ru);
+  const activeParty = partyUnits.slice(0, 4);
+  const statCtx: StatPipelineContext = { partyUnits: activeParty, unlockedCodexIds };
+  const allies: BattleUnit[] = activeParty.map((ru, index) => {
+    const stats = computeRosterUnitStats(ru, statCtx);
     const hp = Math.max(1, Math.min(stats.maxHp, ru.hp > 0 ? ru.hp : stats.maxHp));
     const mp = Math.max(0, Math.min(stats.maxMp, ru.mp));
     return {
@@ -382,6 +394,14 @@ export function createBattleFromRoster(
 
   const events: BattleEvent[] = [{ type: 'round_start', round: 1 }];
   addLog(state, events, `【${config.battleTitle}】开战！敌阵已列，请运筹帷幄！`);
+  const activeBonds = computeActivePartyBonds(activeParty).bonds;
+  if (activeBonds.length > 0) {
+    addLog(
+      state,
+      events,
+      `★ 阵型羁绊生效：${activeBonds.map((b) => `【${b.name}】`).join(' ')}！`,
+    );
+  }
   advanceToNextActor(state, events, rng);
   return { state, events };
 }
@@ -392,6 +412,7 @@ export function createBattle(
   stageId: string,
   inventory: Record<string, number>,
   rng: RngFn = defaultRng,
+  unlockedCodexIds?: string[],
 ): { state: BattleState; events: BattleEvent[] } {
   const stage = getStageDef(stageId);
   return createBattleFromRoster(
@@ -406,6 +427,7 @@ export function createBattle(
       allowItems: true,
     },
     rng,
+    unlockedCodexIds,
   );
 }
 
@@ -415,6 +437,7 @@ export function createTowerBattle(
   floor: number,
   inventory: Record<string, number>,
   rng: RngFn = defaultRng,
+  unlockedCodexIds?: string[],
 ): { state: BattleState; events: BattleEvent[] } {
   const floorDef = getTowerFloorDef(floor);
   return createBattleFromRoster(
@@ -430,6 +453,7 @@ export function createTowerBattle(
       towerFloor: floorDef.floor,
     },
     rng,
+    unlockedCodexIds,
   );
 }
 
@@ -450,12 +474,17 @@ function resolveSkillTargets(
     case 'all_allies':
       return allies;
     case 'single_enemy': {
+      if (explicitTargetId === undefined) return enemies.slice(0, 1);
       const picked = enemies.find((u) => u.uid === explicitTargetId);
-      return picked ? [picked] : enemies.slice(0, 1);
+      if (!picked) throw new Error('目标无效，请重新选择存活的敌人');
+      return [picked];
     }
     case 'single_ally': {
-      const picked = allies.find((u) => u.uid === explicitTargetId);
-      if (picked) return [picked];
+      if (explicitTargetId !== undefined) {
+        const picked = allies.find((u) => u.uid === explicitTargetId);
+        if (!picked) throw new Error('目标无效，请重新选择存活的友军');
+        return [picked];
+      }
       // 未指定时优先治疗血量比例最低的友军
       const lowest = [...allies].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       return lowest ? [lowest] : [actor];
@@ -622,12 +651,20 @@ function performSkill(
         const hpRatio = target.isBoss
           ? (skill.bossMaxHpPercent ?? skill.targetMaxHpPercent * 0.5)
           : skill.targetMaxHpPercent;
-        const percentPart = Math.round(target.maxHp * hpRatio);
+        // 跨级超过 4 级挑战高阶 BOSS 时触发平滑压制与实力封顶，既保平级舍命爽感又杜绝低 15 级纯百分比逃课
+        const severeLevelGap = target.isBoss ? Math.max(0, target.level - actor.level - 4) : 0;
+        const gapScale = Math.max(0.35, 1 - severeLevelGap * 0.06);
+        const rawPercentPart = Math.round(target.maxHp * hpRatio * gapScale);
+        const percentPart = target.isBoss
+          ? Math.min(rawPercentPart, Math.round(effectiveAtk * 9 + actor.maxHp * 0.9))
+          : rawPercentPart;
         const atkPart = Math.round(effectiveAtk * skill.power);
         // 修复 #16：无双天赋（如「诡道借势」）统一作用于含舍命一击在内的进攻伤害
         rawDmg = Math.round((percentPart + atkPart) * defenseFactor * talentAtkMul * targetDefMul);
       } else {
-        const base = Math.max(8, effectiveAtk * skill.power - target.def * 0.48);
+        // 中后期（Lv.8+）提升重甲防御减伤系数，放大厚甲前排的承伤价值，打破纯速唯一解
+        const defWeight = target.level >= 8 ? 0.58 : 0.48;
+        const base = Math.max(8, effectiveAtk * skill.power - target.def * defWeight);
         rawDmg = Math.max(
           6,
           Math.round(base * (0.94 + rng() * 0.12) * defenseFactor * critFactor * talentAtkMul * targetDefMul),
@@ -698,8 +735,8 @@ function performSkill(
       if (canInterruptCharge && target.controlResilience === 0) {
         hitChance = 1.0;
       } else if (target.isBoss && isHardControl && target.controlResilience > 0) {
-        // 非蓄力回合 BOSS 处于控制韧性保护期时直接免疫连续硬控，确保不会无限眩晕锁死
-        hitChance = canInterruptCharge ? 0.65 : 0;
+        // 区分蓄力破招与常态硬控：蓄力期间仍保有 85% 高破招爽感，非蓄力期受霸体保护免疫无限车轮永控
+        hitChance = canInterruptCharge ? 0.85 : 0;
       }
 
       if (hitChance > 0 && rng() <= hitChance) {
@@ -715,9 +752,9 @@ function performSkill(
           duration: eff.duration,
         });
 
-        // 只要 BOSS 被任意硬控命中（含非蓄力晕/牢/默），即赋予 1 次行动周期的韧性防连续永控
-        if (target.isBoss && isHardControl) {
-          target.controlResilience = Math.max(target.controlResilience, 1);
+        // 非蓄力期常态硬控命中 BOSS 后赋予 2 回合霸体免控（杜绝先手沉默一路控死）；蓄力破招后下方另行置为 1 回合
+        if (target.isBoss && isHardControl && !canInterruptCharge) {
+          target.controlResilience = Math.max(target.controlResilience, 2);
         }
 
         if (canInterruptCharge && target.charging) {
@@ -761,12 +798,52 @@ function performSkill(
           state,
           events,
           hitChance === 0
-            ? `${target.name} 处于【控制韧性】保护期，免疫本次连续控制！`
+            ? `${target.name} 处于【霸体免控】保护期（余 ${target.controlResilience} 回合），请留控等待红光蓄力破招！`
             : `${target.name} 抵抗了状态效果！`,
         );
       }
     }
   }
+}
+
+const CLEANSEABLE_DEBUFFS: ReadonlySet<StatusType> = new Set(['burn', 'defenseDown', 'silence']);
+
+/** 计算丹药对单个友方目标的理论与实际回复量（兼容固定保底 + 最大生命/真气百分比 + 净化负面状态） */
+export function getBattleItemEffect(
+  item: ItemDef,
+  target: BattleUnit,
+): { reason?: string; healHp: number; healMp: number; cleansed?: boolean } {
+  const unavailable = (reason: string) => ({ reason, healHp: 0, healMp: 0 });
+  if (item.category !== 'consumable') {
+    return unavailable(`【${item.name}】不是可在战斗中使用的补给丹药`);
+  }
+  if (target.side !== 'ally') return unavailable('请选择有效的友方目标');
+
+  const rawHp = Math.max(
+    item.healHp ?? 0,
+    item.healHpPercent ? Math.round(target.maxHp * item.healHpPercent) : 0,
+  );
+  const rawMp = Math.max(
+    item.healMp ?? 0,
+    item.healMpPercent ? Math.round(target.maxMp * item.healMpPercent) : 0,
+  );
+
+  if (item.revive) {
+    if (target.alive) return unavailable('仅可复活阵亡队友');
+    return { healHp: Math.min(target.maxHp, rawHp || 100), healMp: 0 };
+  }
+  if (!target.alive) return unavailable('已阵亡，请用还魂散');
+
+  const healHp = Math.min(rawHp, Math.max(0, target.maxHp - target.hp));
+  const healMp = Math.min(rawMp, Math.max(0, target.maxMp - target.mp));
+  const hasDebuff =
+    Boolean(item.cleanseDebuffs) &&
+    target.statuses.some((s) => CLEANSEABLE_DEBUFFS.has(s.type) && s.remainingTurns > 0);
+
+  if (!healHp && !healMp && !hasDebuff) {
+    return unavailable(item.healMp || item.healMpPercent ? '生命和真气已满' : '生命已满');
+  }
+  return hasDebuff ? { healHp, healMp, cleansed: true } : { healHp, healMp };
 }
 
 /** 玩家执行一条战斗指令（技能 / 道具 / 招降 / 防御） */
@@ -813,48 +890,70 @@ export function executeBattleCommand(
       throw new Error('背包中该道具数量不足');
     }
     const item = getItemDef(command.itemId);
-    if (item.category !== 'consumable') {
-      throw new Error(`【${item.name}】不是可在战斗中使用的补给丹药`);
-    }
-    const target = state.units.find((u) => u.uid === command.targetId && u.side === 'ally');
-    if (!target) {
-      throw new Error('请选择有效的友方目标');
-    }
-    if (item.revive && target.alive) {
-      throw new Error('目标尚未阵亡，无需使用还魂散');
-    }
-    if (!item.revive && !target.alive) {
-      throw new Error('目标已阵亡，请使用还魂散复活');
-    }
-    state.inventory[command.itemId] = count - 1;
-    let revived = false;
-    if (item.revive && !target.alive) {
-      target.alive = true;
-      target.hp = Math.min(target.maxHp, item.healHp ?? 100);
-      revived = true;
+    if (item.targetAllAllies) {
+      const aliveAllies = state.units.filter((u) => u.side === 'ally' && u.alive);
+      const effects = aliveAllies.map((ally) => ({ ally, eff: getBattleItemEffect(item, ally) }));
+      const valid = effects.filter((entry) => !entry.eff.reason);
+      if (valid.length === 0) {
+        throw new Error('全队状态已满，暂不需要使用群体丹药');
+      }
+      state.inventory[command.itemId] = count - 1;
+      for (const { ally, eff } of valid) {
+        ally.hp = Math.min(ally.maxHp, ally.hp + eff.healHp);
+        ally.mp = Math.min(ally.maxMp, ally.mp + eff.healMp);
+        if (eff.cleansed) {
+          ally.statuses = ally.statuses.filter((s) => !CLEANSEABLE_DEBUFFS.has(s.type));
+        }
+        events.push({
+          type: 'item_used',
+          actorId: actor.uid,
+          targetId: ally.uid,
+          itemId: item.id,
+          itemName: item.name,
+          healHp: eff.healHp,
+          healMp: eff.healMp,
+          cleansed: eff.cleansed,
+        });
+      }
+      addLog(
+        state,
+        events,
+        `${actor.name} 施放群体灵药【${item.name}】，为 ${valid.length} 位队友恢复状态！`,
+      );
     } else {
-      if (item.healHp) {
-        target.hp = Math.min(target.maxHp, target.hp + item.healHp);
+      const target = state.units.find((u) => u.uid === command.targetId);
+      if (!target) {
+        throw new Error('请选择有效的友方目标');
       }
-      if (item.healMp) {
-        target.mp = Math.min(target.maxMp, target.mp + item.healMp);
+      const { reason, healHp, healMp, cleansed } = getBattleItemEffect(item, target);
+      if (reason) throw new Error(reason);
+      state.inventory[command.itemId] = count - 1;
+      const revived = !target.alive;
+      target.alive = true;
+      target.hp = revived ? healHp : target.hp + healHp;
+      target.mp = Math.min(target.maxMp, target.mp + healMp);
+      if (cleansed) {
+        target.statuses = target.statuses.filter((s) => !CLEANSEABLE_DEBUFFS.has(s.type));
       }
+      events.push({
+        type: 'item_used',
+        actorId: actor.uid,
+        targetId: target.uid,
+        itemId: item.id,
+        itemName: item.name,
+        healHp,
+        healMp,
+        revived,
+        cleansed,
+      });
+      addLog(
+        state,
+        events,
+        `${actor.name} 对 ${target.name} 使用了【${item.name}】${
+          revived ? '，成功救活队友！' : cleansed ? '，并净化了负面状态！' : '。'
+        }`,
+      );
     }
-    events.push({
-      type: 'item_used',
-      actorId: actor.uid,
-      targetId: target.uid,
-      itemId: item.id,
-      itemName: item.name,
-      healHp: item.healHp,
-      healMp: item.healMp,
-      revived,
-    });
-    addLog(
-      state,
-      events,
-      `${actor.name} 对 ${target.name} 使用了【${item.name}】${revived ? '，成功救活队友！' : '。'}`,
-    );
   } else if (command.type === 'capture') {
     if (!state.allowCapture) {
       throw new Error('当前战斗模式禁止招降');
@@ -900,10 +999,24 @@ export function executeBattleCommand(
         level: target.level,
         name: target.name,
       });
+      const CAPTURE_PLEDGE: Record<string, string> = {
+        qingnang_acolyte: '「以后大伙儿的伤药与调理就包在我身上啦！」',
+        wei_xunyou: '「少侠慧眼识人，荀攸愿献奇谋佐君平定乱世！」',
+        shu_guanping: '「既蒙少侠不弃，关平愿提青龙刀效死力！」',
+        wu_lubo: '「火计遇明主，愿助少侠焚尽奸邪！」',
+        qun_jushu: '「奇门诡道，愿为少侠执棋破局！」',
+        unit_gaoshun: '「陷阵之志，有死无生！高顺归麾！」',
+        unit_zhouyu: '「曲有误，周郎顾——既遇知音，江东水火任君驱驰！」',
+        unit_zhaoyun: '「常山赵子龙在此，愿随少侠七进七出！」',
+        unit_wolong: '「少侠胸怀天下，孔明愿效绵薄之力共定乾坤！」',
+      };
+      const pledge = CAPTURE_PLEDGE[target.templateId];
       addLog(
         state,
         events,
-        `★ 招降成功！${target.name} 甘愿归降麾下（成功率 ${Math.round(chance * 100)}%）！`,
+        `★ 招降成功！${target.name} 甘愿归降麾下（成功率 ${Math.round(chance * 100)}%）${
+          pledge ? `：${pledge}` : '！'
+        }`,
       );
     } else {
       addLog(

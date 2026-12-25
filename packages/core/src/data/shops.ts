@@ -51,6 +51,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
     // 洗髓丹从常驻商铺下架，回归稀缺硬通货（主要靠 BOSS / 支线 / 爬塔 / 随机游商产出）
     generalItemIds: [
       'da_huan_dan',
+      'yu_lu_hui_chun',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
@@ -71,6 +72,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   xuchang: {
     generalItemIds: [
       'da_huan_dan',
+      'yu_lu_hui_chun',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
@@ -81,6 +83,94 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
       'armor_hulao_heavy',
       'bracer_warlord',
       'boots_chitu_war',
+    ],
+  },
+  guandu: {
+    generalItemIds: [
+      'da_huan_dan',
+      'yu_lu_hui_chun',
+      'jiu_zhuan_jin_dan',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_fangtian_halberd',
+      'helmet_wolong_crown',
+      'armor_hulao_heavy',
+      'bracer_warlord',
+      'boots_chitu_war',
+    ],
+  },
+  chibi: {
+    generalItemIds: [
+      'da_huan_dan',
+      'yu_lu_hui_chun',
+      'jiu_zhuan_jin_dan',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_qinggang_sword',
+      'helmet_wolong_crown',
+      'armor_hulao_heavy',
+      'bracer_warlord',
+      'boots_chitu_war',
+    ],
+  },
+  jingxiang: {
+    generalItemIds: [
+      'da_huan_dan',
+      'yu_lu_hui_chun',
+      'jiu_zhuan_jin_dan',
+      'tai_yi_qun_xian',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_qinggang_sword',
+      'helmet_wolong_crown',
+      'armor_xuannv_robe',
+      'bracer_dragon_cloud',
+      'boots_chitu_war',
+    ],
+  },
+  wuzhang: {
+    generalItemIds: [
+      'da_huan_dan',
+      'yu_lu_hui_chun',
+      'jiu_zhuan_jin_dan',
+      'tai_yi_qun_xian',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_qinggang_sword',
+      'helmet_jiutian_diadem',
+      'armor_xuannv_robe',
+      'bracer_dragon_cloud',
+      'boots_lingbo_celestial',
+    ],
+  },
+  jiutian: {
+    generalItemIds: [
+      'da_huan_dan',
+      'yu_lu_hui_chun',
+      'jiu_zhuan_jin_dan',
+      'tai_yi_qun_xian',
+      'huan_hun_san',
+      'zhong_ji_zhao_xiang_fu',
+      'wu_xue_can_ye',
+    ],
+    armoryItemIds: [
+      'weapon_qinggang_sword',
+      'helmet_jiutian_diadem',
+      'armor_xuannv_robe',
+      'bracer_dragon_cloud',
+      'boots_lingbo_celestial',
     ],
   },
 };
@@ -104,6 +194,11 @@ const REGION_ORDER: Record<RegionId, number> = {
   xiaopei: 2,
   hulao: 3,
   xuchang: 4,
+  guandu: 5,
+  chibi: 6,
+  jingxiang: 7,
+  wuzhang: 8,
+  jiutian: 9,
 };
 
 const WANDERING_BLUEPRINTS: MerchantBlueprint[] = [
@@ -117,6 +212,8 @@ const WANDERING_BLUEPRINTS: MerchantBlueprint[] = [
       { itemId: 'wu_xue_can_ye', discount: 0.72, stock: 4 },
       { itemId: 'zhong_ji_zhao_xiang_fu', discount: 0.75, stock: 2 },
       { itemId: 'da_huan_dan', discount: 0.7, stock: 4 },
+      { itemId: 'yu_lu_hui_chun', discount: 0.75, stock: 3, minRegionOrder: 3 },
+      { itemId: 'tai_yi_qun_xian', discount: 0.78, stock: 2, minRegionOrder: 7 },
     ],
   },
   {
@@ -128,9 +225,11 @@ const WANDERING_BLUEPRINTS: MerchantBlueprint[] = [
       { itemId: 'weapon_silver_spear', discount: 0.75, stock: 1 },
       { itemId: 'boots_cloud_rider', discount: 0.75, stock: 1 },
       { itemId: 'bracer_pojun_gold', discount: 0.75, stock: 1 },
-      { itemId: 'weapon_fangtian_halberd', discount: 0.78, stock: 1, minRegionOrder: 2 },
-      { itemId: 'armor_hulao_heavy', discount: 0.78, stock: 1, minRegionOrder: 2 },
-      { itemId: 'weapon_qinggang_sword', discount: 0.82, stock: 1, minRegionOrder: 3 },
+      { itemId: 'weapon_fangtian_halberd', discount: 0.78, stock: 1, minRegionOrder: 3 },
+      { itemId: 'armor_hulao_heavy', discount: 0.78, stock: 1, minRegionOrder: 3 },
+      { itemId: 'weapon_qinggang_sword', discount: 0.82, stock: 1, minRegionOrder: 5 },
+      { itemId: 'bracer_dragon_cloud', discount: 0.82, stock: 1, minRegionOrder: 6 },
+      { itemId: 'helmet_jiutian_diadem', discount: 0.82, stock: 1, minRegionOrder: 8 },
     ],
   },
   {

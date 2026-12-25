@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { READY_CHIBI_KEYS } from '../chibiAssets.js';
 import { applyRetinaCamera, getLogicalSize } from '../config.js';
 import { battleBus, type PlayBatchPayload } from '../eventBus.js';
+import { soundEngine } from '../soundEngine.js';
 import { ChibiUnit } from '../sprites/ChibiUnit.js';
 import { playInterruptBanner, playSkillVfx } from '../vfx/skillVfx.js';
 
@@ -14,7 +15,9 @@ export class BattleScene extends Phaser.Scene {
   private bgGraphics?: Phaser.GameObjects.Graphics;
   private unitMap = new Map<string, ChibiUnit>();
   private currentState: BattleState | null = null;
-  private selectedTargetId: string | null = null;
+  private lastBattleId: string | null = null;
+  private selectedEnemyId: string | null = null;
+  private selectedAllyId: string | null = null;
   private unsubs: Array<() => void> = [];
   private isPlaying = false;
   private pendingQueue: PlayBatchPayload[] = [];
@@ -49,7 +52,23 @@ export class BattleScene extends Phaser.Scene {
         this.ensureTexturesThenRebuild(state);
       }),
       battleBus.on('battle:selectTarget', (targetId) => {
-        this.selectedTargetId = targetId;
+        if (!targetId) {
+          this.selectedEnemyId = null;
+        } else {
+          const matched = this.currentState?.units.find((u) => u.uid === targetId);
+          if (matched?.side === 'ally') {
+            this.selectedAllyId = targetId;
+          } else {
+            this.selectedEnemyId = targetId;
+          }
+        }
+        if (this.currentState) {
+          this.syncUnitVisuals(this.currentState);
+        }
+      }),
+      battleBus.on('battle:selectTargets', ({ enemyId, allyId }) => {
+        this.selectedEnemyId = enemyId;
+        this.selectedAllyId = allyId;
         if (this.currentState) {
           this.syncUnitVisuals(this.currentState);
         }
@@ -67,6 +86,7 @@ export class BattleScene extends Phaser.Scene {
       this.unsubs.forEach((fn) => fn());
       this.unsubs = [];
       this.unitMap.clear();
+      this.lastBattleId = null;
       this.pendingQueue = [];
       this.isPlaying = false;
     };
@@ -212,11 +232,14 @@ export class BattleScene extends Phaser.Scene {
   private rebuildOrSyncUnits(state: BattleState): void {
     const existingIds = new Set(this.unitMap.keys());
     const incomingIds = new Set(state.units.map((u) => u.uid));
+    // 跨战局（如爬塔自动连攀下一层）强制重建角色精灵，避免不同层巧合同名敌人的倒地/透明状态残留
     const sameBattle =
+      this.lastBattleId === state.battleId &&
       existingIds.size === incomingIds.size &&
       [...incomingIds].every((id) => existingIds.has(id));
 
     if (!sameBattle) {
+      this.lastBattleId = state.battleId;
       for (const sprite of this.unitMap.values()) {
         sprite.destroy();
       }
@@ -227,9 +250,19 @@ export class BattleScene extends Phaser.Scene {
       for (const unit of state.units) {
         const { width, height } = getLogicalSize(this);
         const pos = positions.get(unit.uid) ?? { x: width / 2, y: height / 2 };
-        const chibi = new ChibiUnit(this, unit, pos.x, pos.y, scale, (uid) => {
-          battleBus.emit('phaser:unitClicked', uid);
-        });
+        const chibi = new ChibiUnit(
+          this,
+          unit,
+          pos.x,
+          pos.y,
+          scale,
+          (uid) => {
+            battleBus.emit('phaser:unitClicked', uid);
+          },
+          (uid) => {
+            battleBus.emit('phaser:unitLongPressed', uid);
+          },
+        );
         chibi.setDepth(Math.round(pos.y));
         this.unitMap.set(unit.uid, chibi);
       }
@@ -254,7 +287,11 @@ export class BattleScene extends Phaser.Scene {
     for (const unit of state.units) {
       const chibi = this.unitMap.get(unit.uid);
       if (!chibi) continue;
-      chibi.syncUnit(unit, state.activeUnitId === unit.uid, this.selectedTargetId === unit.uid);
+      const isTargeted =
+        unit.side === 'enemy'
+          ? this.selectedEnemyId === unit.uid
+          : this.selectedAllyId === unit.uid;
+      chibi.syncUnit(unit, state.activeUnitId === unit.uid, isTargeted);
     }
   }
 
@@ -288,6 +325,54 @@ export class BattleScene extends Phaser.Scene {
       duration: dur,
       ease: 'Cubic.easeOut',
       onComplete: () => label.destroy(),
+    });
+  }
+
+  /** 战场轻量临场对话气泡（BOSS 蓄力叫阵 / 被破招惊呼，绝不阻断操作流） */
+  private spawnSpeechBubble(x: number, y: number, text: string, speedMultiplier: number): void {
+    const { width } = getLogicalSize(this);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const label = this.add.text(0, 0, text, {
+      fontFamily: '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+      fontSize: '12px',
+      fontStyle: 'bold',
+      color: '#fef3c7',
+      resolution: dpr,
+    });
+    label.setOrigin(0.5);
+
+    const padX = 10;
+    const padY = 6;
+    const boxW = label.width + padX * 2;
+    const boxH = label.height + padY * 2;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x161d2b, 0.92);
+    bg.lineStyle(1.6, 0xf59e0b, 0.95);
+    bg.fillRoundedRect(-boxW / 2, -boxH / 2, boxW, boxH, 8);
+    bg.strokeRoundedRect(-boxW / 2, -boxH / 2, boxW, boxH, 8);
+
+    const clampedX = Phaser.Math.Clamp(x, boxW / 2 + 8, Math.max(boxW / 2 + 8, width - boxW / 2 - 8));
+    const clampedY = Math.max(boxH / 2 + 12, y - 62);
+    const container = this.add.container(clampedX, clampedY, [bg, label]);
+    container.setDepth(2100);
+    container.setScale(0.85);
+
+    this.tweens.add({
+      targets: container,
+      scale: 1,
+      duration: 140,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        this.tweens.add({
+          targets: container,
+          y: clampedY - 12,
+          alpha: 0,
+          delay: Math.max(650, Math.round(1350 / speedMultiplier)),
+          duration: 320,
+          ease: 'Sine.easeIn',
+          onComplete: () => container.destroy(),
+        });
+      },
     });
   }
 
@@ -326,6 +411,7 @@ export class BattleScene extends Phaser.Scene {
             .map((id) => this.unitMap.get(id))
             .filter((u): u is ChibiUnit => Boolean(u));
           if (caster && targetUnits.length > 0) {
+            soundEngine.playSkillVfx(ev.vfx);
             this.spawnFloatingText(caster.homeX, caster.homeY - 34, ev.skillName, '#fde68a', speedMultiplier, 14);
             const firstTarget = targetUnits[0];
             if (ev.vfx === 'slash' || ev.vfx === 'twin_strike' || ev.vfx === 'blood_sacrifice') {
@@ -344,6 +430,7 @@ export class BattleScene extends Phaser.Scene {
         case 'self_damage': {
           const actor = this.unitMap.get(ev.actorId);
           if (actor) {
+            soundEngine.playHit(false);
             this.spawnFloatingText(actor.homeX, actor.homeY, `自损 -${ev.amount}`, '#fca5a5', speedMultiplier, 15);
             await actor.playHit(speedMultiplier);
           }
@@ -352,6 +439,11 @@ export class BattleScene extends Phaser.Scene {
         case 'damage': {
           const target = this.unitMap.get(ev.targetId);
           if (target) {
+            const heavy = Boolean(ev.isPercent || ev.isCrit || ev.killed);
+            soundEngine.playHit(heavy);
+            if (heavy) {
+              this.cameras.main.shake(Math.round(130 / speedMultiplier), ev.isPercent ? 0.008 : 0.005);
+            }
             const prefix = ev.isPercent ? '舍命 ' : ev.isCrit ? '暴击 ' : '';
             const color = ev.isPercent ? '#fda4af' : ev.isCrit ? '#fde047' : '#ffffff';
             this.spawnFloatingText(
@@ -369,6 +461,7 @@ export class BattleScene extends Phaser.Scene {
         case 'heal': {
           const target = this.unitMap.get(ev.targetId);
           if (target) {
+            soundEngine.playHeal();
             this.spawnFloatingText(target.homeX, target.homeY, `+${ev.amount}`, '#4ade80', speedMultiplier, 18);
             await pause(120);
           }
@@ -377,6 +470,7 @@ export class BattleScene extends Phaser.Scene {
         case 'status_tick': {
           const target = this.unitMap.get(ev.targetId);
           if (target) {
+            soundEngine.playHit(false);
             this.spawnFloatingText(target.homeX, target.homeY, `灼烧 -${ev.amount}`, '#fb923c', speedMultiplier, 16);
             await target.playHit(speedMultiplier);
           }
@@ -394,7 +488,9 @@ export class BattleScene extends Phaser.Scene {
         case 'boss_charge_start': {
           const boss = this.unitMap.get(ev.actorId);
           if (boss) {
+            soundEngine.playBossCharge();
             this.spawnFloatingText(boss.homeX, boss.homeY - 30, `⚠ 蓄力 ${ev.skillName}!`, '#f87171', speedMultiplier, 18);
+            this.spawnSpeechBubble(boss.homeX, boss.homeY, `看我这招【${ev.skillName}】！`, speedMultiplier);
             this.cameras.main.shake(Math.round(220 / speedMultiplier), 0.007);
             await pause(340);
           }
@@ -403,6 +499,9 @@ export class BattleScene extends Phaser.Scene {
         case 'boss_interrupted': {
           const boss = this.unitMap.get(ev.actorId);
           if (boss) {
+            soundEngine.playBossInterrupt();
+            this.spawnSpeechBubble(boss.homeX, boss.homeY, '可恶！竟被你看穿破绽！', speedMultiplier);
+            this.cameras.main.shake(Math.round(180 / speedMultiplier), 0.009);
             await playInterruptBanner(this, boss.homeX, boss.homeY, speedMultiplier);
           }
           break;
@@ -410,15 +509,25 @@ export class BattleScene extends Phaser.Scene {
         case 'item_used': {
           const target = this.unitMap.get(ev.targetId);
           if (target) {
-            const txt = ev.revived ? `复活 +${ev.healHp ?? 100}` : `+${ev.healHp ?? 0} 生命`;
-            this.spawnFloatingText(target.homeX, target.homeY, txt, '#4ade80', speedMultiplier, 17);
-            await pause(220);
+            soundEngine.playHeal();
+            if (ev.healHp) {
+              const txt = ev.revived ? `复活 +${ev.healHp}` : `+${ev.healHp} 生命`;
+              this.spawnFloatingText(target.homeX, target.homeY, txt, '#4ade80', speedMultiplier, 17);
+            }
+            if (ev.healMp) {
+              this.spawnFloatingText(target.homeX, target.homeY - 22, `+${ev.healMp} 真气`, '#7dd3fc', speedMultiplier, 16);
+            }
+            if (ev.cleansed) {
+              this.spawnFloatingText(target.homeX, target.homeY - 40, '净化异常', '#f5d0fe', speedMultiplier, 14);
+            }
+            await pause(180);
           }
           break;
         }
         case 'capture_attempt': {
           const target = this.unitMap.get(ev.targetId);
           if (target) {
+            soundEngine.playCapture(ev.success);
             if (ev.success) {
               const { width, height } = getLogicalSize(this);
               this.spawnFloatingText(target.homeX, target.homeY - 16, '★ 招降成功!', '#fde047', speedMultiplier, 19);
@@ -433,9 +542,14 @@ export class BattleScene extends Phaser.Scene {
         case 'defend': {
           const actor = this.unitMap.get(ev.actorId);
           if (actor) {
+            soundEngine.playDefend();
             this.spawnFloatingText(actor.homeX, actor.homeY, '防御护盾', '#38bdf8', speedMultiplier, 15);
             await pause(150);
           }
+          break;
+        }
+        case 'battle_end': {
+          soundEngine.playBattleOutcome(ev.outcome === 'victory');
           break;
         }
         default:

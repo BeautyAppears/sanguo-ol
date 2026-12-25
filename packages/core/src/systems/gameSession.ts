@@ -1,4 +1,10 @@
 import { computeRosterUnitStats, type RngFn } from '../battle/engine.js';
+import {
+  calcDismissRewards,
+  CODEX_UNIT_IDS,
+  getLockedSignatureSkills,
+  MAX_UNIT_STAR,
+} from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
 import { getItemDef, ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
@@ -65,6 +71,7 @@ export function instantiateFollower(
     faction: tpl.faction,
     isHero: false,
     quality: qualityOverride ?? tpl.defaultQuality ?? 'common',
+    star: 0,
     refinementLuck: 0,
     level,
     exp: 0,
@@ -106,6 +113,7 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     isHero: true,
     heroClassId,
     quality: 'fine',
+    star: 0,
     refinementLuck: 0,
     level: 1,
     exp: 0,
@@ -166,6 +174,7 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
       scamMerchantExposed: false,
       chapterOneCleared: false,
       storyChoices: {},
+      seenStoryIds: [],
     },
     titles: ['初出茅庐'],
     claimedLetterIds: [],
@@ -173,7 +182,29 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     marketRefreshCount: 0,
     wanderingMerchant: null,
     pendingStoryId: null,
+    unlockedCodexIds: [],
   };
+}
+
+const VALID_CODEX_SET = new Set(CODEX_UNIT_IDS);
+
+function registerCodexUnit(state: GameState, templateId: string): void {
+  if (!VALID_CODEX_SET.has(templateId)) return;
+  state.unlockedCodexIds = state.unlockedCodexIds ?? [];
+  if (!state.unlockedCodexIds.includes(templateId)) {
+    state.unlockedCodexIds.push(templateId);
+  }
+}
+
+/** 计算角色在当前存档语境下的真实五维（含星级、装备、无双被动、当前出战羁绊与名将谱图鉴加成） */
+export function computeUnitStatsInGame(state: GameState, unit: RosterUnit) {
+  const partyUnits = state.partyIds
+    .map((id) => state.roster.find((u) => u.uid === id))
+    .filter((u): u is RosterUnit => Boolean(u));
+  return computeRosterUnitStats(unit, {
+    partyUnits,
+    unlockedCodexIds: state.unlockedCodexIds,
+  });
 }
 
 /** 清除已阅读/抉择完成的待处理剧情标记 */
@@ -181,6 +212,17 @@ export function clearPendingStory(prev: GameState, storyId?: string): GameState 
   const state = deepClone(prev);
   if (!storyId || state.pendingStoryId === storyId) {
     state.pendingStoryId = null;
+    state.updatedAt = Date.now();
+  }
+  return state;
+}
+
+/** 标记一段战前/中段剧情已阅览，避免反复刷同一关卡时重复弹出 */
+export function markStorySeen(prev: GameState, storyId: string): GameState {
+  const state = deepClone(prev);
+  state.flags.seenStoryIds = state.flags.seenStoryIds ?? [];
+  if (!state.flags.seenStoryIds.includes(storyId)) {
+    state.flags.seenStoryIds.push(storyId);
     state.updatedAt = Date.now();
   }
   return state;
@@ -209,6 +251,8 @@ export function triggerStrangerGiftEvent(prev: GameState): GameState {
   const thiefB = instantiateFollower('bandit_beta', 1, '无名侠客相赠');
 
   state.roster.push(thiefA, thiefB);
+  registerCodexUnit(state, thiefA.templateId);
+  registerCodexUnit(state, thiefB.templateId);
   for (const follower of [thiefA, thiefB]) {
     if (state.partyIds.length < MAX_PARTY_SIZE) {
       state.partyIds.push(follower.uid);
@@ -216,7 +260,7 @@ export function triggerStrangerGiftEvent(prev: GameState): GameState {
   }
 
   for (const unit of state.roster) {
-    const stats = computeRosterUnitStats(unit);
+    const stats = computeUnitStatsInGame(state, unit);
     unit.hp = stats.maxHp;
     unit.mp = stats.maxMp;
   }
@@ -228,6 +272,27 @@ export function triggerStrangerGiftEvent(prev: GameState): GameState {
   }
   state.updatedAt = Date.now();
   return state;
+}
+
+/** 常规战败惩戒：出战全员重伤撤回（1 HP），赋予【驿馆免费休整】真实的 RPG 意义 */
+export function applyPartyDefeatInjury(prev: GameState): GameState {
+  const state = deepClone(prev);
+  for (const uid of state.partyIds) {
+    const unit = state.roster.find((u) => u.uid === uid);
+    if (!unit) continue;
+    unit.hp = 1;
+    unit.mp = Math.min(unit.mp, Math.max(0, Math.floor(computeRosterUnitStats(unit).maxMp * 0.2)));
+  }
+  state.updatedAt = Date.now();
+  return state;
+}
+
+/** 检测出战队列是否尚有战败重伤（1 HP）未在驿馆休整的成员 */
+export function hasCriticallyInjuredParty(state: GameState): boolean {
+  return state.partyIds.some((uid) => {
+    const unit = state.roster.find((u) => u.uid === uid);
+    return Boolean(unit && unit.hp <= 1);
+  });
 }
 
 /** 记录关卡战败次数，并判断是否触发新手村【无名侠客赠双盗贼】隐藏奇遇 */
@@ -253,7 +318,7 @@ export function recordStageDefeat(
   if (shouldTrigger) {
     return { state: triggerStrangerGiftEvent(state), triggeredStrangerGift: true };
   }
-  return { state, triggeredStrangerGift: false };
+  return { state: applyPartyDefeatInjury(state), triggeredStrangerGift: false };
 }
 
 /** 应用剧情分支选项：记录性格声望（仁义/威望/智谋）、写入 storyChoices 并发放差异奖励 */
@@ -318,11 +383,11 @@ export function completePrologueAndAdopt(prev: GameState): GameState {
   return triggerStrangerGiftEvent(withPrologue);
 }
 
-/** 驿馆免费休整：全员回复满血满蓝 */
+/** 驿馆免费休整：全员回复满血满蓝（按当前羁绊与图鉴后的真实上限回满） */
 export function restAtTavern(prev: GameState): GameState {
   const state = deepClone(prev);
   for (const unit of state.roster) {
-    const stats = computeRosterUnitStats(unit);
+    const stats = computeUnitStatsInGame(state, unit);
     unit.hp = stats.maxHp;
     unit.mp = stats.maxMp;
   }
@@ -353,6 +418,172 @@ export function togglePartyMember(prev: GameState, uid: string): { state: GameSt
   state.partyIds.push(uid);
   state.updatedAt = Date.now();
   return { state, message: `已编入【${unit.name}】随行出战！` };
+}
+
+/** 调整出战角色在 1~4 号站位中的顺序（左移 -1 / 右移 +1） */
+export function movePartyMember(
+  prev: GameState,
+  uid: string,
+  delta: -1 | 1,
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  const idx = state.partyIds.indexOf(uid);
+  if (idx < 0) {
+    return { state, ok: false, message: '该角色不在出战队列中。' };
+  }
+  const targetIdx = idx + delta;
+  if (targetIdx < 0 || targetIdx >= state.partyIds.length) {
+    return { state, ok: false, message: '已经处于最边侧站位。' };
+  }
+  [state.partyIds[idx], state.partyIds[targetIdx]] = [
+    state.partyIds[targetIdx],
+    state.partyIds[idx],
+  ];
+  state.updatedAt = Date.now();
+  const unit = state.roster.find((u) => u.uid === uid);
+  return {
+    state,
+    ok: true,
+    message: `已将【${unit?.name ?? '角色'}】调整至 ${targetIdx + 1} 号站位！`,
+  };
+}
+
+/** 快速互换两个出战站位（点击位置 A 再点位置 B 立即对调） */
+export function swapPartySlots(
+  prev: GameState,
+  indexA: number,
+  indexB: number,
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  if (
+    indexA === indexB ||
+    indexA < 0 ||
+    indexB < 0 ||
+    indexA >= state.partyIds.length ||
+    indexB >= state.partyIds.length
+  ) {
+    return { state, ok: false, message: '请选择两个不同的出战位置。' };
+  }
+  [state.partyIds[indexA], state.partyIds[indexB]] = [
+    state.partyIds[indexB],
+    state.partyIds[indexA],
+  ];
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    message: `已互换 ${indexA + 1} 号位与 ${indexB + 1} 号位站位！`,
+  };
+}
+
+function returnUnitEquipmentToInventory(state: GameState, unit: RosterUnit): number {
+  let returned = 0;
+  const eq = unit.equipment ?? {};
+  for (const itemId of Object.values(eq)) {
+    if (!itemId) continue;
+    state.inventory[itemId] = (state.inventory[itemId] ?? 0) + 1;
+    returned += 1;
+  }
+  unit.equipment = {};
+  unit.weaponId = undefined;
+  unit.armorId = undefined;
+  return returned;
+}
+
+/** 同名合魄升星：消耗一名未上阵的同名随从为主力提升 1 星（最高 5 星，每星永久加全属性，自动退还素材装备） */
+export function fuseDuplicateUnit(
+  prev: GameState,
+  targetUid: string,
+  fodderUid: string,
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  if (targetUid === fodderUid) {
+    return { state, ok: false, message: '不能消耗自身进行合魄升星。' };
+  }
+  const target = state.roster.find((u) => u.uid === targetUid);
+  const fodder = state.roster.find((u) => u.uid === fodderUid);
+  if (!target || !fodder) {
+    return { state, ok: false, message: '未找到对应的武将角色。' };
+  }
+  if (fodder.isHero) {
+    return { state, ok: false, message: '主角不可作为合魄素材。' };
+  }
+  if (state.partyIds.includes(fodderUid)) {
+    return { state, ok: false, message: '请先将素材随从寄存至驿馆后再合魄升星。' };
+  }
+  if (target.templateId !== fodder.templateId) {
+    return { state, ok: false, message: '仅支持同名同模板武将互相合魄升星。' };
+  }
+  const curStar = target.star ?? 0;
+  if (curStar >= MAX_UNIT_STAR) {
+    return { state, ok: false, message: `【${target.name}】已达满星 ★${MAX_UNIT_STAR}，无需继续合魄！` };
+  }
+
+  const returnedEq = returnUnitEquipmentToInventory(state, fodder);
+  state.roster = state.roster.filter((u) => u.uid !== fodderUid);
+  const gainStars = Math.max(1, 1 + (fodder.star ?? 0));
+  target.star = Math.min(MAX_UNIT_STAR, curStar + gainStars);
+  registerCodexUnit(state, target.templateId);
+
+  const afterStats = computeUnitStatsInGame(state, target);
+  target.hp = Math.min(afterStats.maxHp, Math.max(target.hp, afterStats.maxHp));
+  target.mp = Math.min(afterStats.maxMp, Math.max(target.mp, afterStats.maxMp));
+  state.updatedAt = Date.now();
+
+  return {
+    state,
+    ok: true,
+    message: `★ 合魄成功！【${target.name}】晋升至 ★${target.star}（全属性大幅提升${
+      returnedEq > 0 ? `，已退还 ${returnedEq} 件装备` : ''
+    }）！`,
+  };
+}
+
+/** 驿馆遣散 / 传功：遣散未上阵的多余非主将随从，退还穿戴装备并返还铜钱、武学残页与洗髓丹 */
+export function dismissFollower(
+  prev: GameState,
+  uid: string,
+): {
+  state: GameState;
+  ok: boolean;
+  message: string;
+  rewards?: { gold: number; pages: number; pills: number };
+} {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  if (!unit) {
+    return { state, ok: false, message: '未找到该随从。' };
+  }
+  if (unit.isHero) {
+    return { state, ok: false, message: '主角不可遣散。' };
+  }
+  if (state.partyIds.includes(uid)) {
+    return { state, ok: false, message: '该随从正在出战中，请先将其寄存回驿馆再遣散。' };
+  }
+
+  registerCodexUnit(state, unit.templateId);
+  const returnedEq = returnUnitEquipmentToInventory(state, unit);
+  const rewards = calcDismissRewards(unit);
+  state.gold += rewards.gold;
+  if (rewards.pages > 0) {
+    state.inventory.wu_xue_can_ye = (state.inventory.wu_xue_can_ye ?? 0) + rewards.pages;
+  }
+  if (rewards.pills > 0) {
+    state.inventory.xi_sui_dan = (state.inventory.xi_sui_dan ?? 0) + rewards.pills;
+  }
+  state.roster = state.roster.filter((u) => u.uid !== uid);
+  state.updatedAt = Date.now();
+
+  const parts = [`+${rewards.gold} 铜钱`];
+  if (rewards.pages > 0) parts.push(`武学残页×${rewards.pages}`);
+  if (rewards.pills > 0) parts.push(`洗髓丹×${rewards.pills}`);
+  if (returnedEq > 0) parts.push(`退还装备×${returnedEq}`);
+  return {
+    state,
+    ok: true,
+    rewards,
+    message: `已礼送【${unit.name}】归隐传功，获得 ${parts.join('、')}（图鉴永久保留）！`,
+  };
 }
 
 /** 在驿馆为角色穿戴五槽位装备（武器/头饰/衣服/护腕/鞋子），原装备自动退回背包且保证件数严格守恒 */
@@ -537,12 +768,21 @@ export function learnSkillBook(
   const activeSkills = unit.skillIds.filter((id) => id !== 'basic_attack');
   const maxSlots = getMaxActiveSkillSlots(unit.quality);
 
+  const lockedSkills = getLockedSignatureSkills(unit);
   if (activeSkills.length >= maxSlots) {
     if (!replaceSkillId || replaceSkillId === 'basic_attack' || !unit.skillIds.includes(replaceSkillId)) {
       return {
         state,
         ok: false,
-        message: `【${unit.name}】当前主动绝技已满 ${maxSlots} 槽（晋升【神品】可解锁第 4 槽，或先选择替换一个已有技能）。`,
+        message: `【${unit.name}】当前主动绝技已满 ${maxSlots} 槽（晋升【神品】可解锁第 4 槽，或先选择替换一个非本命技能）。`,
+      };
+    }
+    if (lockedSkills.includes(replaceSkillId)) {
+      const lockedName = getSkillDef(replaceSkillId).name;
+      return {
+        state,
+        ok: false,
+        message: `【${lockedName}】是 ${unit.name} 的本命专属绝技，不可被覆盖替换！`,
       };
     }
     const idx = unit.skillIds.indexOf(replaceSkillId);
@@ -746,7 +986,7 @@ export function applyBattleVictory(
       unit.exp -= unit.maxExp;
       unit.level += 1;
       unit.maxExp = calcMaxExpForLevel(unit.level);
-      const newStats = computeRosterUnitStats(unit);
+      const newStats = computeUnitStatsInGame(state, unit);
       unit.hp = newStats.maxHp;
       unit.mp = newStats.maxMp;
       leveled = true;
@@ -765,6 +1005,7 @@ export function applyBattleVictory(
   for (const cap of reward.capturedUnits) {
     const follower = instantiateFollower(cap.templateId, cap.level, `于「${stage.name}」招降`);
     state.roster.push(follower);
+    registerCodexUnit(state, follower.templateId);
     state.questStats.totalCaptures += 1;
     if (state.partyIds.length < MAX_PARTY_SIZE) {
       state.partyIds.push(follower.uid);
@@ -793,6 +1034,16 @@ export function applyBattleVictory(
     state.titles.push('虎牢降龙');
   } else if (stageId === 'xc_stage3_boss' && !state.titles.includes('许都破局者')) {
     state.titles.push('许都破局者');
+  } else if (stageId === 'gd_stage3_boss' && !state.titles.includes('官渡破军')) {
+    state.titles.push('官渡破军');
+  } else if (stageId === 'cb_stage3_boss' && !state.titles.includes('赤壁借风')) {
+    state.titles.push('赤壁借风');
+  } else if (stageId === 'jx_stage3_boss' && !state.titles.includes('荆襄龙胆')) {
+    state.titles.push('荆襄龙胆');
+  } else if (stageId === 'wz_stage3_boss' && !state.titles.includes('五丈破星')) {
+    state.titles.push('五丈破星');
+  } else if (stageId === 'jt_stage3_boss' && !state.titles.includes('九天侠圣')) {
+    state.titles.push('九天侠圣');
   }
 
   // 判定随机云游商人：已有游商则递减停留场次，无游商时有 38% 概率在已解锁城池刷出奇遇游商
@@ -875,7 +1126,7 @@ export function applyTowerVictory(
       unit.exp -= unit.maxExp;
       unit.level += 1;
       unit.maxExp = calcMaxExpForLevel(unit.level);
-      const newStats = computeRosterUnitStats(unit);
+      const newStats = computeUnitStatsInGame(state, unit);
       unit.hp = newStats.maxHp;
       unit.mp = newStats.maxMp;
       leveled = true;
@@ -914,6 +1165,63 @@ export function applyTowerVictory(
     milestoneItems,
     gold: floorDef.rewardGold,
     exp: floorDef.rewardExp,
+  };
+}
+
+/** 自动爬塔连战期间的累计战果汇总 */
+export interface AutoTowerRunSummary {
+  startFloor: number;
+  lastClearedFloor: number;
+  floorsCleared: number;
+  gold: number;
+  exp: number;
+  items: Array<{ itemId: string; quantity: number }>;
+  leveledUpNames: string[];
+  masteryNotes: string[];
+}
+
+/** 将单层爬塔胜利战果合并进本次自动连爬的累计汇总中 */
+export function accumulateAutoTowerRun(
+  prev: AutoTowerRunSummary | null,
+  floorResult: {
+    floor: number;
+    gold: number;
+    exp: number;
+    items: Array<{ itemId: string; quantity: number }>;
+    leveledUpNames: string[];
+    masteryNotes: string[];
+  },
+): AutoTowerRunSummary {
+  const itemCounts = new Map<string, number>();
+  for (const it of prev?.items ?? []) {
+    itemCounts.set(it.itemId, (itemCounts.get(it.itemId) ?? 0) + it.quantity);
+  }
+  for (const it of floorResult.items) {
+    if (it.quantity <= 0) continue;
+    itemCounts.set(it.itemId, (itemCounts.get(it.itemId) ?? 0) + it.quantity);
+  }
+
+  // 同一角色连续升级时仅保留最新等级标签（如 "侠客 (Lv.7)"）
+  const levelMap = new Map<string, string>();
+  for (const label of [...(prev?.leveledUpNames ?? []), ...floorResult.leveledUpNames]) {
+    const key = label.replace(/\s*\(Lv\.\d+\)$/, '');
+    levelMap.set(key, label);
+  }
+
+  const masterySet = new Set<string>([
+    ...(prev?.masteryNotes ?? []),
+    ...floorResult.masteryNotes,
+  ]);
+
+  return {
+    startFloor: prev ? prev.startFloor : floorResult.floor,
+    lastClearedFloor: floorResult.floor,
+    floorsCleared: (prev?.floorsCleared ?? 0) + 1,
+    gold: (prev?.gold ?? 0) + floorResult.gold,
+    exp: (prev?.exp ?? 0) + floorResult.exp,
+    items: Array.from(itemCounts.entries()).map(([itemId, quantity]) => ({ itemId, quantity })),
+    leveledUpNames: Array.from(levelMap.values()),
+    masteryNotes: Array.from(masterySet),
   };
 }
 

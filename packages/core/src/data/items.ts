@@ -9,7 +9,7 @@ export const EQUIP_SLOTS: Array<{ slot: EquipSlot; label: string; statHint: stri
 ];
 
 export const ITEMS: Record<string, ItemDef> = {
-  // === 补给丹药 ===
+  // === 补给丹药（前期固定保底 + 后期按百分比回复，并涵盖群体回血与净毒大补） ===
   jin_chuang_yao: {
     id: 'jin_chuang_yao',
     name: '金疮药',
@@ -26,8 +26,10 @@ export const ITEMS: Record<string, ItemDef> = {
     quality: 'fine',
     price: 65,
     healHp: 240,
+    healHpPercent: 0.3,
     healMp: 45,
-    description: '上乘秘药，恢复单名友军 240 点生命与 45 点真气。',
+    healMpPercent: 0.25,
+    description: '上乘秘药，恢复单名友军 30% 最大生命（保底 240）与 25% 最大真气（保底 45）。',
   },
   huan_hun_san: {
     id: 'huan_hun_san',
@@ -36,8 +38,47 @@ export const ITEMS: Record<string, ItemDef> = {
     quality: 'rare',
     price: 90,
     healHp: 140,
+    healHpPercent: 0.35,
     revive: true,
-    description: '令阵亡队友起死回生，并恢复 140 点生命。',
+    description: '令阵亡队友起死回生，并恢复 35% 最大生命（保底 140）。',
+  },
+  yu_lu_hui_chun: {
+    id: 'yu_lu_hui_chun',
+    name: '玉露回春散',
+    category: 'consumable',
+    quality: 'rare',
+    price: 135,
+    healHp: 220,
+    healHpPercent: 0.28,
+    targetAllAllies: true,
+    description: '医家群疗散剂，令我方全体存活友军恢复 28% 最大生命（保底 220）。',
+  },
+  jiu_zhuan_jin_dan: {
+    id: 'jiu_zhuan_jin_dan',
+    name: '九转金丹',
+    category: 'consumable',
+    quality: 'epic',
+    price: 185,
+    healHp: 600,
+    healHpPercent: 0.75,
+    healMp: 90,
+    healMpPercent: 0.6,
+    cleanseDebuffs: true,
+    description: '道门九转灵丹，恢复单名友军 75% 生命与 60% 真气，并净化灼烧、破防与沉默。',
+  },
+  tai_yi_qun_xian: {
+    id: 'tai_yi_qun_xian',
+    name: '太乙群仙露',
+    category: 'consumable',
+    quality: 'legendary',
+    price: 290,
+    healHp: 450,
+    healHpPercent: 0.5,
+    healMp: 60,
+    healMpPercent: 0.3,
+    targetAllAllies: true,
+    cleanseDebuffs: true,
+    description: '九天仙露，令我方全体存活友军恢复 50% 生命与 30% 真气，并净化灼烧、破防与沉默！',
   },
 
   // === 养成材料（洗髓升品 & 技能突破） ===
@@ -220,6 +261,16 @@ export const ITEMS: Record<string, ItemDef> = {
     statBonus: { maxHp: 110, maxMp: 70, def: 9, spd: 3 },
     description: '运筹帷幄的玄羽法冠，生命 +110、真气 +70、防御 +9、速度 +3。',
   },
+  helmet_jiutian_diadem: {
+    id: 'helmet_jiutian_diadem',
+    name: '九天星辉冕',
+    category: 'helmet',
+    equipSlot: 'helmet',
+    quality: 'legendary',
+    price: 620,
+    statBonus: { maxHp: 170, maxMp: 105, def: 15, spd: 6 },
+    description: '星辉流转的绝世仙冠，生命 +170、真气 +105、防御 +15、速度 +6。',
+  },
 
   // === 槽位 3：衣服（主生命与防御） ===
   armor_iron_vest: {
@@ -304,6 +355,16 @@ export const ITEMS: Record<string, ItemDef> = {
     statBonus: { atk: 27, def: 16, maxHp: 60 },
     description: '虎牢战神同源锻法的重护腕，攻击 +27、防御 +16、生命 +60。',
   },
+  bracer_dragon_cloud: {
+    id: 'bracer_dragon_cloud',
+    name: '龙胆星云护腕',
+    category: 'bracer',
+    equipSlot: 'bracer',
+    quality: 'legendary',
+    price: 590,
+    statBonus: { atk: 42, def: 24, maxHp: 100, spd: 4 },
+    description: '常山龙胆与星陨玄铁合铸之神腕，攻击 +42、防御 +24、生命 +100、速度 +4。',
+  },
 
   // === 槽位 5：鞋子（主速度，抢先手断 BOSS 大招的灵魂装备！） ===
   boots_swift_cloth: {
@@ -345,6 +406,16 @@ export const ITEMS: Record<string, ItemDef> = {
     price: 375,
     statBonus: { spd: 21, def: 11, atk: 8 },
     description: '仿赤兔马迅捷之势所铸战靴，速度 +21、防御 +11、攻击 +8。',
+  },
+  boots_lingbo_celestial: {
+    id: 'boots_lingbo_celestial',
+    name: '凌波九天仙履',
+    category: 'boots',
+    equipSlot: 'boots',
+    quality: 'legendary',
+    price: 610,
+    statBonus: { spd: 32, def: 18, atk: 14, maxHp: 65 },
+    description: '踏云逐星的终章绝世战靴，稳抢九天玄女先手！速度 +32、防御 +18、攻击 +14、生命 +65。',
   },
 };
 

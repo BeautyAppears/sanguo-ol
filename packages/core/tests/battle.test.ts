@@ -207,4 +207,47 @@ describe('核心回合制战斗引擎', () => {
     const boss = bossBattle.state.units.find((u) => u.isBoss)!;
     expect(calculateCaptureChance(boss, 'zhong_ji_zhao_xiang_fu')).toBe(0);
   });
+
+  it('高章 BOSS 与护卫血量比例健康，常态硬控触发 2 回合霸体免控，严重越级舍命一击受平滑压制', () => {
+    const base = createNewGameState('测试侠客', 'warrior');
+    const advisor = instantiateFollower('wei_xunyou', 20, '测试');
+    base.roster[0].level = 20;
+    base.roster.push(advisor);
+    base.partyIds.push(advisor.uid);
+    const rested = restAtTavern(base);
+
+    const { state } = createBattle(getActivePartyUnits(rested), 'jt_stage3_boss', rested.inventory, deterministicRng);
+    const hero = state.units.find((u) => u.isHero)!;
+    const xunyou = state.units.find((u) => u.templateId === 'wei_xunyou')!;
+    const xuannv = state.units.find((u) => u.isBoss)!;
+    const guard = state.units.find((u) => u.side === 'enemy' && !u.isBoss)!;
+
+    // 1. 终章 BOSS 与护卫血量比控制在 2.5~4.5 倍区间，消除 14 倍断层
+    const hpRatio = xuannv.maxHp / guard.maxHp;
+    expect(hpRatio).toBeGreaterThanOrEqual(2.5);
+    expect(hpRatio).toBeLessThanOrEqual(4.5);
+
+    // 2. 非蓄力常态沉默命中 BOSS 后立刻获得 2 回合霸体免控，防止无限车轮控死
+    state.phase = 'player_input';
+    state.activeUnitId = xunyou.uid;
+    const silenceRes = executeBattleCommand(
+      state,
+      { type: 'skill', actorId: xunyou.uid, skillId: 'feng_yan_chen_mo', targetId: xuannv.uid },
+      deterministicRng,
+    );
+    const bossAfterSilence = silenceRes.state.units.find((u) => u.uid === xuannv.uid)!;
+    expect(bossAfterSilence.controlResilience).toBe(2);
+
+    // 3. Lv.20 严重越级（跨 18 级）打 Lv.38 玄女时，舍命一击受到跨级衰减，不再无上限打穿 14% 满额比例
+    silenceRes.state.phase = 'player_input';
+    silenceRes.state.activeUnitId = hero.uid;
+    const bossHpBefore = bossAfterSilence.hp;
+    const sacRes = executeBattleCommand(
+      silenceRes.state,
+      { type: 'skill', actorId: hero.uid, skillId: 'she_ming_yi_ji', targetId: xuannv.uid },
+      deterministicRng,
+    );
+    const bossHpAfter = sacRes.state.units.find((u) => u.uid === xuannv.uid)!.hp;
+    expect(bossHpBefore - bossHpAfter).toBeLessThan(Math.round(xuannv.maxHp * 0.14));
+  });
 });

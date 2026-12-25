@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_STAGES,
   applyBattleVictory,
+  applyStoryChoice,
   claimSideQuestReward,
   completePrologueAndAdopt,
   createNewGameState,
@@ -9,6 +11,7 @@ import {
   isRegionUnlocked,
   isStageUnlocked,
   refineUnitQuality,
+  REGIONS,
   SIDE_QUESTS,
   switchCurrentRegion,
 } from '../src/index.js';
@@ -40,6 +43,31 @@ describe('阶段 B & C：三国大地图切换、城池解锁与多城池支线�
     state.clearedStageIds.push('hl_stage1', 'hl_stage2', 'hl_stage3_boss');
     expect(isRegionUnlocked(state, 'xuchang')).toBe(true);
     expect(isStageUnlocked(state, 'xc_stage1')).toBe(true);
+
+    // 验证第五～九章（官渡 → 赤壁 → 荆襄 → 五丈原 → 九天玄女宫）全部九章完整解锁闭环
+    expect(REGIONS).toHaveLength(9);
+    expect(ALL_STAGES).toHaveLength(28);
+    state.clearedStageIds.push('xc_stage1', 'xc_stage2', 'xc_stage3_boss');
+    expect(isRegionUnlocked(state, 'guandu')).toBe(true);
+    expect(switchCurrentRegion(state, 'guandu').ok).toBe(true);
+
+    state.clearedStageIds.push('gd_stage1', 'gd_stage2', 'gd_stage3_boss');
+    expect(isRegionUnlocked(state, 'chibi')).toBe(true);
+
+    state.clearedStageIds.push('cb_stage1', 'cb_stage2', 'cb_stage3_boss');
+    expect(isRegionUnlocked(state, 'jingxiang')).toBe(true);
+
+    state.clearedStageIds.push('jx_stage1', 'jx_stage2', 'jx_stage3_boss');
+    expect(isRegionUnlocked(state, 'wuzhang')).toBe(true);
+
+    state.clearedStageIds.push('wz_stage1', 'wz_stage2', 'wz_stage3_boss');
+    expect(isRegionUnlocked(state, 'jiutian')).toBe(true);
+    expect(isStageUnlocked(state, 'jt_stage1')).toBe(true);
+
+    // 终章九天玄女大结局分支验证
+    const endingChoice = applyStoryChoice(state, 'jiutian_ending', 'mortal_journey');
+    expect(endingChoice.ok).toBe(true);
+    expect(endingChoice.state.titles).toContain('九天侠圣');
   });
 
   it('支线任务自动追踪剿匪、招降、洗髓与揭穿黑心摊主进度，达成后可领奖且不可重复领取', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceEnemyTurn,
   applyBattleVictory,
+  applyPartyDefeatInjury,
   applyStoryChoice,
   chooseAutoBattleCommand,
   clearPendingStory,
@@ -15,12 +16,15 @@ import {
   getEffectiveSkillDef,
   getSkillDef,
   getUnitPassiveTalent,
+  hasCriticallyInjuredParty,
   HERO_CLASS_LIST,
   importSaveJson,
   instantiateFollower,
   isEquipmentItem,
   ITEMS,
   learnSkillBook,
+  recordStageDefeat,
+  restAtTavern,
   rollWanderingMerchant,
   unequipSlotFromUnit,
   UNIT_TEMPLATES,
@@ -251,7 +255,7 @@ describe('bug-report.md 核心问题全量回归验证', () => {
     const thief = state.units.find((u) => u.templateId === 'bandit_beta')!;
     const boss = state.units.find((u) => u.isBoss)!;
 
-    // 第一控：主角震天眩晕命中 BOSS -> 获得控制韧性 1
+    // 第一控：主角非蓄力震天眩晕命中 BOSS -> 获得 2 回合常态霸体免控
     state.phase = 'player_input';
     state.activeUnitId = hero.uid;
     const r1 = executeBattleCommand(
@@ -261,7 +265,7 @@ describe('bug-report.md 核心问题全量回归验证', () => {
     );
     const boss1 = r1.state.units.find((u) => u.uid === boss.uid)!;
     expect(boss1.statuses.some((st) => st.type === 'stun')).toBe(true);
-    expect(boss1.controlResilience).toBe(1);
+    expect(boss1.controlResilience).toBe(2);
 
     // 紧接着影刃再次尝试眩晕处于非蓄力+韧性保护期的 BOSS -> 必须被免疫！
     r1.state.phase = 'player_input';
@@ -332,11 +336,11 @@ describe('bug-report.md 核心问题全量回归验证', () => {
   });
 
   it('#18 云游商人所有高阶与后排商品均可刷出，#19 药童多伤员选群疗，#20 高顺自动留打断', () => {
-    // #18 多次采样验证隐世铸剑师的虎牢重甲/青釭神剑与西域胡商的武学残页均可刷出
+    // #18 多次采样验证隐世铸剑师的高阶紫/金装与西域胡商的武学残页均可刷出
     const seen = new Set<string>();
     const rng = makeSeededRng(42);
-    for (let i = 0; i < 60; i += 1) {
-      const wm = rollWanderingMerchant(['heifeng', 'xiaopei', 'hulao', 'xuchang'], rng);
+    for (let i = 0; i < 80; i += 1) {
+      const wm = rollWanderingMerchant(['heifeng', 'xiaopei', 'hulao', 'xuchang', 'guandu', 'chibi'], rng);
       wm.offers.forEach((o) => seen.add(o.itemId));
     }
     expect(seen.has('armor_hulao_heavy')).toBe(true);
@@ -477,5 +481,21 @@ describe('bug-report.md 核心问题全量回归验证', () => {
     skState = learnSkillBook(skState, hUid, 'book_hua_di', 'feng_yan_chen_mo').state;
     skState = learnSkillBook(skState, hUid, 'book_chen_mo', 'hua_di_cheng_lao').state;
     expect(skState.roster[0].skillMastery?.feng_yan_chen_mo).toEqual({ tier: 2, proficiency: 35 });
+
+    // 验证常规战败全队重伤至 1 HP，需回驿馆免费休整才恢复；而第 2 次官道破贼触发无名侠客奇遇时自动满血
+    let injuryState = createNewGameState('休整少侠', 'warrior');
+    expect(hasCriticallyInjuredParty(injuryState)).toBe(false);
+    const defeat1 = recordStageDefeat(injuryState, 'ch1_stage1');
+    expect(defeat1.triggeredStrangerGift).toBe(false);
+    expect(hasCriticallyInjuredParty(defeat1.state)).toBe(true);
+    expect(defeat1.state.roster[0].hp).toBe(1);
+
+    const rested = restAtTavern(defeat1.state);
+    expect(hasCriticallyInjuredParty(rested)).toBe(false);
+    expect(rested.roster[0].hp).toBeGreaterThan(200);
+
+    // 爬塔/普通战败重伤函数同样置 1 HP
+    const towerInjured = applyPartyDefeatInjury(rested);
+    expect(hasCriticallyInjuredParty(towerInjured)).toBe(true);
   });
 });

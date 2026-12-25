@@ -15,24 +15,60 @@ import {
   Save,
   Store,
   Swords,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useSoundMuted } from '../game/soundEngine.js';
 import { useGameStore, type TownTab } from '../stores/useGameStore.js';
+import { CharacterTrainPage } from './CharacterTrainPage.js';
 import { InventorySavePanel } from './InventorySavePanel.js';
 import { MarketPanel } from './MarketPanel.js';
 import { MentorPanel } from './MentorPanel.js';
-import { SaveModal } from './SaveModal.js';
+import { SavePage } from './SaveModal.js';
 import { StageSelectPanel } from './StageSelectPanel.js';
 import { TavernPanel } from './TavernPanel.js';
+import { TowerPage } from './TowerModal.js';
+import { WorldMapPage } from './WorldMapModal.js';
 
 export function TownHub() {
-  const { gameState, saveStatus, townTab, setTownTab, returnToTitle } = useGameStore();
-  const [showSaveModal, setShowSaveModal] = useState(false);
+  const {
+    gameState,
+    saveStatus,
+    townTab,
+    townSubPage,
+    setTownTab,
+    openSubPage,
+    closeSubPage,
+    returnToTitle,
+  } = useGameStore();
+  const [soundMuted, toggleSoundMute] = useSoundMuted();
+
   if (!gameState) return null;
+
+  // 重度子页面全屏呈现（世界大地图 / 过关斩将爬塔 / 角色培养左槽右背包 / 存档管理）
+  if (townSubPage === 'worldMap') {
+    return (
+      <WorldMapPage
+        onBack={closeSubPage}
+        onOpenShopAfterTravel={() => {
+          closeSubPage();
+          setTownTab('stages');
+        }}
+      />
+    );
+  }
+  if (townSubPage === 'tower') {
+    return <TowerPage onBack={closeSubPage} />;
+  }
+  if (townSubPage === 'train') {
+    return <CharacterTrainPage onBack={closeSubPage} />;
+  }
+  if (townSubPage === 'save') {
+    return <SavePage onBack={closeSubPage} />;
+  }
 
   const hero = gameState.roster.find((u) => u.isHero) ?? gameState.roster[0];
   const currentRegion = getRegionDef(gameState.currentRegionId ?? 'heifeng');
-  // 修复 #28：仅统计已解锁城池的可领支线数量，避免锁定城池出现无法领取的红点
   const readyQuestCount = SIDE_QUESTS.filter(
     (q) => isRegionUnlocked(gameState, q.regionId) && getQuestProgress(gameState, q).ready,
   ).length;
@@ -98,7 +134,7 @@ export function TownHub() {
             </div>
             <button
               type="button"
-              onClick={() => setShowSaveModal(true)}
+              onClick={() => openSubPage('save')}
               title="存档与备份"
               className={`relative inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold active:scale-95 ${
                 saveStatus !== 'saved'
@@ -111,6 +147,17 @@ export function TownHub() {
               {saveStatus !== 'saved' && (
                 <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-rose-500" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={toggleSoundMute}
+              title={soundMuted ? '开启音效' : '关闭音效'}
+              aria-label={soundMuted ? '开启音效' : '关闭音效'}
+              className={`rounded-lg border border-[#3a4254] bg-[#222a3a] p-1.5 active:scale-95 ${
+                soundMuted ? 'text-[#64748b]' : 'text-[#fde68a]'
+              }`}
+            >
+              {soundMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
             <button
               type="button"
@@ -133,7 +180,7 @@ export function TownHub() {
         {townTab === 'bag' && <InventorySavePanel />}
       </main>
 
-      {/* 移动端高清常驻底部导航栏（大热区、高对比度） */}
+      {/* 移动端高清常驻底部五键导航栏 */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[#3a4254] bg-[#171d29]/98 text-[#e2e8f0] backdrop-blur safe-bottom">
         <div className="mx-auto grid max-w-4xl grid-cols-5">
           {navItems.map((item) => {
@@ -165,8 +212,6 @@ export function TownHub() {
           })}
         </div>
       </nav>
-      {/* 独立存档与备份浮窗 */}
-      <SaveModal open={showSaveModal} onClose={() => setShowSaveModal(false)} />
     </div>
   );
 }

@@ -7,11 +7,19 @@ const FACTION_META: Record<Faction, { label: string; cls: string }> = {
   qun: { label: '群', cls: 'bg-[#6b3fa0] text-white' },
 };
 
-export function FactionBadge({ faction }: { faction: Faction }) {
+export function FactionBadge({
+  faction,
+  compact = false,
+}: {
+  faction: Faction;
+  compact?: boolean;
+}) {
   const meta = FACTION_META[faction];
   return (
     <span
-      className={`inline-flex items-center justify-center rounded px-1.5 py-0.5 text-xs font-bold leading-none ${meta.cls}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded font-bold leading-none ${
+        compact ? 'px-1 py-0.5 text-[9px]' : 'px-1.5 py-0.5 text-xs'
+      } ${meta.cls}`}
     >
       {meta.label}
     </span>

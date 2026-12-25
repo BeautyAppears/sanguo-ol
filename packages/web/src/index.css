@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant battle-short (@media (max-height: 600px));
+
 :root {
   --paper-bg: #f6f0e2;
   --paper-card: #fcf8ee;
@@ -77,6 +79,37 @@ body {
 
 .phaser-stage canvas {
   display: block;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.battle-field {
+  container-type: size;
+  min-height: clamp(110px, 100dvh - 300px, 205px);
+}
+
+@container (max-height: 360px) {
+  .battle-log-preview {
+    display: none;
+  }
+}
+
+/* 横屏时把指令放到场地右侧，后排角色和选人面板都留在可点击范围内。 */
+@media (min-width: 560px) and (max-height: 540px) {
+  .battle-view {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 48vw, 420px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .battle-view > section {
+    max-height: none;
+    min-height: 0;
+    border-top: 0;
+    border-left: 1px solid #c68b2c80;
+    padding: 6px 8px;
+  }
 }
 
 /* 隐藏横向分类标签栏滚动条，保持移动端界面干净 */

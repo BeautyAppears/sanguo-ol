@@ -16,7 +16,6 @@ import {
   ShoppingBag,
   Siren,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { FactionBadge, QualityBadge } from '../components/FactionBadge.js';
@@ -349,36 +348,28 @@ export function MarketPanel() {
         </div>
       )}
 
-      {/* 商品详细效果查看弹窗（点击任意摊位卡片弹出） */}
+      {/* 商品详细效果底部抽屉（点上方暗区或底部按钮即可单手关闭，告别远距离 X） */}
       {inspecting && inspectItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
           onClick={() => setInspecting(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border-2 border-[#c68b2c] bg-[#fcf8ee] p-5 text-[#1e1915] shadow-2xl"
+            className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-2xl border-t-2 border-[#c68b2c] bg-[#fcf8ee] p-4 pb-5 text-[#1e1915] shadow-2xl safe-bottom sm:rounded-2xl sm:border-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-[#efe3c8] px-2 py-0.5 text-xs font-bold text-[#6e3b12]">
-                    {CATEGORY_TAG[inspectItem.category]}
-                  </span>
-                  <h3 className="font-title text-lg text-[#1e1915]">{inspectItem.name}</h3>
-                </div>
-                <p className="mt-1 text-xs text-[#6e5c4a]">
-                  摊主：{inspecting.listing.sellerName} · 市场参考价 {inspectItem.price} 铜/件
-                </p>
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#cbb794] sm:hidden" />
+
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-[#efe3c8] px-2 py-0.5 text-xs font-bold text-[#6e3b12]">
+                  {CATEGORY_TAG[inspectItem.category]}
+                </span>
+                <h3 className="font-title text-lg text-[#1e1915]">{inspectItem.name}</h3>
               </div>
-              <button
-                type="button"
-                aria-label="关闭详情"
-                onClick={() => setInspecting(null)}
-                className="rounded-lg p-1 text-[#6e5c4a] hover:bg-[#efe5cf]"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <p className="mt-1 text-xs text-[#6e5c4a]">
+                摊主：{inspecting.listing.sellerName} · 市场参考价 {inspectItem.price} 铜/件
+              </p>
             </div>
 
             {/* 道具说明与核心数值效果 */}

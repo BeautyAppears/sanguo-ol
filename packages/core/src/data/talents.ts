@@ -57,13 +57,15 @@ export function getUnitPassiveTalent(
   templateId: string,
   heroClassId?: HeroClassId,
 ): PassiveTalentDef {
-  if (heroClassId === 'warrior' || templateId === 'shu_guanping') {
+  if (heroClassId === 'warrior' || templateId === 'shu_guanping' || templateId === 'unit_zhaoyun') {
     return PASSIVE_TALENTS.po_fu_chen_zhou;
   }
   if (
     heroClassId === 'strategist' ||
     templateId === 'wei_xunyou' ||
-    templateId === 'wu_lubo'
+    templateId === 'wu_lubo' ||
+    templateId === 'unit_zhouyu' ||
+    templateId === 'unit_wolong'
   ) {
     return PASSIVE_TALENTS.dong_ruo_guan_huo;
   }

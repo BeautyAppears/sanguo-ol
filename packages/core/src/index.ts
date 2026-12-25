@@ -4,6 +4,7 @@ export * from './ports/index.js';
 export * from './data/classes.js';
 export * from './data/quality.js';
 export * from './data/talents.js';
+export * from './data/bonds.js';
 export * from './data/mastery.js';
 export * from './data/skills.js';
 export * from './data/items.js';

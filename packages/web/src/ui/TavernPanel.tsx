@@ -1,105 +1,80 @@
 import {
-  computeRosterUnitStats,
+  calcDismissRewards,
+  CODEX_UNIT_IDS,
+  computeActivePartyBonds,
+  computeCodexBonus,
+  computeUnitStatsInGame,
   EQUIP_SLOTS,
-  getEffectiveSkillDef,
-  getMasteryApexNote,
-  getMaxActiveSkillSlots,
-  getQualityMeta,
-  getSkillMasteryMeta,
-  getUnitPassiveTalent,
-  getUnitSkillMastery,
-  isEquipmentItem,
-  isPassiveTalentUnlocked,
-  ITEMS,
+  hasCriticallyInjuredParty,
+  HERO_BONDS,
   MAX_PARTY_SIZE,
+  MAX_UNIT_STAR,
   SKILLS,
-  type EquipSlot,
-  type SkillMasteryTier,
+  UNIT_TEMPLATES,
 } from '@sanguo/core';
 import {
-  ArrowRight,
-  BookOpen,
+  ArrowLeftRight,
+  BookMarked,
   ChevronLeft,
   ChevronRight,
   HeartPulse,
-  Shield,
+  Link2,
   SlidersHorizontal,
-  Sparkles,
+  Star,
+  UserMinus,
   Users,
-  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import { FactionBadge, QUALITY_STYLE, QualityBadge } from '../components/FactionBadge.js';
 import { useGameStore } from '../stores/useGameStore.js';
 
-type TrainTab = 'equip' | 'refine' | 'skills';
 type RosterFilter = 'all' | 'party' | 'bench';
 
-const STAT_LABEL: Record<string, string> = {
-  maxHp: '生',
-  maxMp: '气',
-  atk: '攻',
-  def: '防',
-  spd: '速',
-};
-
-function formatStatBonus(bonus?: Partial<Record<string, number>>): string {
-  if (!bonus) return '';
-  return Object.entries(bonus)
-    .filter(([, v]) => Boolean(v))
-    .map(([k, v]) => `${STAT_LABEL[k] ?? k}+${v}`)
-    .join(' ');
-}
-
+/** 驿馆随从名册：支持 1~4 号位快捷换位、实时阵营/情缘羁绊与名将谱查看、寄存随从遣散与同名合魄入口 */
 export function TavernPanel() {
   const {
     gameState,
     doRestAtTavern,
     doToggleParty,
-    doEquipItem,
-    doUnequipSlot,
-    doRefineQuality,
-    doLearnSkillBook,
-    doStudySkill,
-    doBreakthroughSkill,
+    doMovePartySlot,
+    doSwapPartySlots,
+    doDismissFollower,
+    openSubPage,
   } = useGameStore();
-
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
-  // 选中要打开浮窗培养的角色 UID；null 表示关闭浮窗
-  const [modalUid, setModalUid] = useState<string | null>(null);
-  const [trainTab, setTrainTab] = useState<TrainTab>('equip');
-  const [slotFilter, setSlotFilter] = useState<EquipSlot | 'all'>('all');
-  // 主动技能槽位已满时用于选择要替换的旧技能
-  const [pendingBookId, setPendingBookId] = useState<string | null>(null);
+  const [swapOriginIdx, setSwapOriginIdx] = useState<number | null>(null);
+  const [showBondsDrawer, setShowBondsDrawer] = useState(false);
+  const [confirmDismissUid, setConfirmDismissUid] = useState<string | null>(null);
 
   if (!gameState) return null;
 
-  const equippableItems = Object.entries(gameState.inventory)
-    .filter(([, qty]) => qty > 0)
-    .map(([id, qty]) => ({ item: ITEMS[id], qty }))
-    .filter((e) => e.item && isEquipmentItem(e.item));
-
-  const visibleEquipItems =
-    slotFilter === 'all'
-      ? equippableItems
-      : equippableItems.filter((e) => e.item.equipSlot === slotFilter);
-
-  const skillBooks = Object.entries(gameState.inventory)
-    .filter(([, qty]) => qty > 0)
-    .map(([id, qty]) => ({ item: ITEMS[id], qty }))
-    .filter((e) => e.item && e.item.category === 'skill_book');
-
   const ownedPills = gameState.inventory.xi_sui_dan ?? 0;
-  const ownedPages = gameState.inventory.wu_xue_can_ye ?? 0;
+  const partyInjured = hasCriticallyInjuredParty(gameState);
 
-  // 出战队伍排在前面，寄存随从排在后面
+  const partyUnits = gameState.partyIds
+    .map((id) => gameState.roster.find((u) => u.uid === id))
+    .filter((u): u is (typeof gameState.roster)[number] => Boolean(u));
+
+  const { bonds: activeBonds } = computeActivePartyBonds(partyUnits);
+  const codex = computeCodexBonus(gameState.unlockedCodexIds);
+  const unlockedSet = new Set(gameState.unlockedCodexIds ?? []);
+
+  // 统计每个模板在寄存仓中闲置的数量，便于主力卡高亮「可升星」提示
+  const benchCountByTemplate = new Map<string, number>();
+  for (const u of gameState.roster) {
+    if (!u.isHero && !gameState.partyIds.includes(u.uid)) {
+      benchCountByTemplate.set(u.templateId, (benchCountByTemplate.get(u.templateId) ?? 0) + 1);
+    }
+  }
+
   const sortedRoster = [...gameState.roster].sort((a, b) => {
-    if (a.isHero) return -1;
-    if (b.isHero) return 1;
-    const aIn = gameState.partyIds.includes(a.uid) ? 0 : 1;
-    const bIn = gameState.partyIds.includes(b.uid) ? 0 : 1;
-    return aIn - bIn;
+    const idxA = gameState.partyIds.indexOf(a.uid);
+    const idxB = gameState.partyIds.indexOf(b.uid);
+    if (idxA >= 0 && idxB >= 0) return idxA - idxB;
+    if (idxA >= 0) return -1;
+    if (idxB >= 0) return 1;
+    return 0;
   });
 
   const filteredRoster = sortedRoster.filter((u) => {
@@ -109,35 +84,32 @@ export function TavernPanel() {
     return true;
   });
 
-  const modalIndex = modalUid ? sortedRoster.findIndex((u) => u.uid === modalUid) : -1;
-  const modalUnit = modalIndex >= 0 ? sortedRoster[modalIndex] : null;
-  const modalStats = modalUnit ? computeRosterUnitStats(modalUnit) : null;
-  const modalQualityMeta = modalUnit ? getQualityMeta(modalUnit.quality) : null;
-  const nextQualityMeta =
-    modalQualityMeta?.next ? getQualityMeta(modalQualityMeta.next) : null;
-
-  const openUnitModal = (uid: string, initialTab: TrainTab = 'equip') => {
-    setModalUid(uid);
-    setTrainTab(initialTab);
-    setSlotFilter('all');
-    setPendingBookId(null);
-  };
-
-  const stepModalUnit = (delta: number) => {
-    if (modalIndex < 0 || sortedRoster.length <= 1) return;
-    const nextIdx = (modalIndex + delta + sortedRoster.length) % sortedRoster.length;
-    setModalUid(sortedRoster[nextIdx].uid);
-    setSlotFilter('all');
-    // 修复 #13：切换角色时清除前一位角色的待替换技能书状态
-    setPendingBookId(null);
+  const handleSlotTap = (slotIdx: number) => {
+    if (slotIdx >= partyUnits.length) return;
+    if (swapOriginIdx === null) {
+      setSwapOriginIdx(slotIdx);
+      return;
+    }
+    if (swapOriginIdx === slotIdx) {
+      setSwapOriginIdx(null);
+      return;
+    }
+    doSwapPartySlots(swapOriginIdx, slotIdx);
+    setSwapOriginIdx(null);
   };
 
   return (
     <div className="space-y-3">
       {/* 驿馆顶栏与免费一键休整 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d8c8a8] bg-[#fcf8ee] px-3 py-2.5 shadow-sm">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 shadow-sm ${
+          partyInjured ? 'border-rose-500 bg-rose-50' : 'border-[#d8c8a8] bg-[#fcf8ee]'
+        }`}
+      >
         <div>
-          <h2 className="font-title text-base text-[#1e1915]">江湖驿馆 · 点角色即可培养</h2>
+          <h2 className="font-title text-base text-[#1e1915]">
+            {partyInjured ? '全队重伤归来 · 请先免费休整！' : '江湖驿馆 · 站位与羁绊'}
+          </h2>
           <p className="text-xs text-[#5c4f41] tabular-nums">
             出战 {gameState.partyIds.length}/{MAX_PARTY_SIZE} 人 · 名册 {gameState.roster.length} 人 · 洗髓丹 {ownedPills} 颗
           </p>
@@ -145,14 +117,158 @@ export function TavernPanel() {
         <button
           type="button"
           onClick={doRestAtTavern}
-          className="inline-flex items-center gap-1 rounded-xl bg-[#2a6f4e] px-3 py-2 text-xs font-bold text-white shadow active:scale-95 sm:text-sm"
+          className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white shadow active:scale-95 sm:text-sm ${
+            partyInjured ? 'animate-pulse bg-[#b8332a]' : 'bg-[#2a6f4e]'
+          }`}
         >
           <HeartPulse className="h-4 w-4" />
-          免费休整
+          {partyInjured ? '立即免费休整回满！' : '免费休整'}
         </button>
       </div>
 
-      {/* 随从筛选条（人数多时一秒切换出战中/寄存库） */}
+      {/* 快速出战阵型站位条（1/3号前排 · 2/4号后排，点两位秒互换） */}
+      <section className="rounded-xl border border-[#d8c8a8] bg-[#fcf8ee] p-2.5 shadow-sm">
+        <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-extrabold text-[#5c3d15]">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-[#b8332a]" />
+            出战站位（{swapOriginIdx !== null ? `已选 ${swapOriginIdx + 1}号位，再点另一位互换` : '点两位互换，或 ‹ › 挪位'}）
+          </span>
+          {swapOriginIdx !== null && (
+            <button
+              type="button"
+              onClick={() => setSwapOriginIdx(null)}
+              className="shrink-0 font-bold text-[#b8332a]"
+            >
+              取消
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5">
+          {Array.from({ length: MAX_PARTY_SIZE }).map((_, slotIdx) => {
+            const unit = partyUnits[slotIdx];
+            const isFront = slotIdx % 2 === 0;
+            const isPicked = swapOriginIdx === slotIdx;
+
+            if (!unit) {
+              return (
+                <div
+                  key={`empty_slot_${slotIdx}`}
+                  className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#cbb794] bg-[#f4ecdb]/70 px-1 py-2 text-center"
+                >
+                  <span className="text-[10px] font-bold text-[#8a7965]">
+                    {slotIdx + 1}号·{isFront ? '前' : '后'}
+                  </span>
+                  <span className="mt-1 text-[10px] text-[#a0907b]">空位</span>
+                </div>
+              );
+            }
+
+            const qStyle = QUALITY_STYLE[unit.quality ?? 'common'] ?? QUALITY_STYLE.common;
+            return (
+              <div
+                key={unit.uid}
+                className={`flex flex-col items-center rounded-xl border-2 px-1 py-1.5 text-center transition ${
+                  isPicked
+                    ? 'border-[#b8332a] bg-[#fff5eb] ring-2 ring-[#b8332a]/25'
+                    : swapOriginIdx !== null
+                      ? 'border-emerald-500 bg-emerald-50/50'
+                      : 'border-[#dfd0b3] bg-white'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSlotTap(slotIdx)}
+                  className="flex w-full flex-col items-center focus:outline-none"
+                >
+                  <span
+                    className={`rounded px-1 py-0.5 text-[9px] font-extrabold leading-none ${
+                      isFront ? 'bg-[#b8332a]/15 text-[#b8332a]' : 'bg-sky-100 text-sky-800'
+                    }`}
+                  >
+                    {slotIdx + 1}号·{isFront ? '前' : '后'}
+                  </span>
+                  <div className={`mt-1 rounded-lg border p-0.5 ${qStyle.ringCls}`}>
+                    <ChibiAvatar appearance={unit.appearance} size={34} />
+                  </div>
+                  <span className="mt-1 w-full truncate text-[10px] font-extrabold text-[#1e1915]">
+                    {unit.name}
+                  </span>
+                </button>
+
+                {partyUnits.length > 1 && (
+                  <div className="mt-1 flex w-full items-center justify-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`将${unit.name}向前移一位`}
+                      disabled={slotIdx === 0}
+                      onClick={() => {
+                        setSwapOriginIdx(null);
+                        doMovePartySlot(unit.uid, -1);
+                      }}
+                      className="rounded border border-[#d8c8a8] bg-[#f7efdc] p-0.5 text-[#5c4f41] active:scale-90 disabled:opacity-30"
+                    >
+                      <ChevronLeft className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`将${unit.name}向后移一位`}
+                      disabled={slotIdx === partyUnits.length - 1}
+                      onClick={() => {
+                        setSwapOriginIdx(null);
+                        doMovePartySlot(unit.uid, 1);
+                      }}
+                      className="rounded border border-[#d8c8a8] bg-[#f7efdc] p-0.5 text-[#5c4f41] active:scale-90 disabled:opacity-30"
+                    >
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 当前生效羁绊 & 名将谱图鉴总览条 */}
+      <button
+        type="button"
+        onClick={() => setShowBondsDrawer(true)}
+        className="flex w-full flex-col gap-1.5 rounded-xl border border-[#d6b885] bg-[#fffaf0] px-3 py-2 text-left shadow-sm active:scale-[0.99]"
+      >
+        <div className="flex w-full items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-extrabold text-[#6e3b12]">
+            <Link2 className="h-3.5 w-3.5 text-[#b8332a]" />
+            阵型羁绊（{activeBonds.length}条生效）
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900 tabular-nums">
+            <BookMarked className="h-3 w-3" />
+            名将谱 {codex.unlockedCount}/{codex.totalCount}（+{Math.round(codex.hpAtkDefPct * 1000) / 10}%生攻防）
+          </span>
+        </div>
+        {activeBonds.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {activeBonds.map((b) => (
+              <span
+                key={b.id}
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                  b.category === 'hero'
+                    ? 'bg-[#b8332a]/15 text-[#9a261f]'
+                    : 'bg-emerald-100 text-emerald-900'
+                }`}
+              >
+                ★ {b.name}：{b.summary}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[11px] text-[#7a6855]">
+            点此查看全阵营共鸣与三国名将情缘配方（上阵同阵营 2+ 人或对应名将即全队生效！）
+          </span>
+        )}
+      </button>
+
+      {/* 随从筛选条 */}
       <div className="flex items-center gap-1.5">
         {(
           [
@@ -167,7 +283,10 @@ export function TavernPanel() {
           <button
             key={tab.id}
             type="button"
-            onClick={() => setRosterFilter(tab.id)}
+            onClick={() => {
+              setRosterFilter(tab.id);
+              setConfirmDismissUid(null);
+            }}
             className={`rounded-xl border px-2.5 py-1 text-xs font-bold transition tabular-nums ${
               rosterFilter === tab.id
                 ? 'border-[#b8332a] bg-[#b8332a] text-white'
@@ -179,22 +298,32 @@ export function TavernPanel() {
         ))}
       </div>
 
-      {/* 紧凑随从卡片列表（点击卡片或【培养】立刻弹出浮窗，无需下拉） */}
+      {/* 随从卡片列表（严格跟随 1->2->3->4 号站位顺序展示） */}
       <div className="grid gap-2 sm:grid-cols-2">
         {filteredRoster.map((unit) => {
-          const inParty = gameState.partyIds.includes(unit.uid);
-          const stats = computeRosterUnitStats(unit);
+          const slotIdx = gameState.partyIds.indexOf(unit.uid);
+          const inParty = slotIdx >= 0;
+          const stats = computeUnitStatsInGame(gameState, unit);
           const qStyle = QUALITY_STYLE[unit.quality ?? 'common'] ?? QUALITY_STYLE.common;
           const equippedCount = EQUIP_SLOTS.filter((s) => Boolean(unit.equipment?.[s.slot])).length;
+          const criticallyInjured = unit.hp <= 1;
+          const star = unit.star ?? 0;
+          const benchDupes =
+            (benchCountByTemplate.get(unit.templateId) ?? 0) - (!inParty && !unit.isHero ? 1 : 0);
+          const canFuseStar = !unit.isHero && star < MAX_UNIT_STAR && benchDupes > 0;
+          const isConfirmingDismiss = confirmDismissUid === unit.uid;
+          const dismissPreview = !unit.isHero && !inParty ? calcDismissRewards(unit) : null;
 
           return (
             <div
               key={unit.uid}
-              onClick={() => openUnitModal(unit.uid, 'equip')}
+              onClick={() => openSubPage('train', unit.uid)}
               className={`cursor-pointer rounded-xl border-2 p-2.5 transition active:scale-[0.99] ${
-                inParty
-                  ? 'border-[#2a6f4e]/65 bg-[#fcf8ee] hover:border-[#b8332a]'
-                  : 'border-[#d8c8a8] bg-[#f4ecdb] hover:border-[#b8332a]'
+                criticallyInjured
+                  ? 'border-rose-400 bg-rose-50/70'
+                  : inParty
+                    ? 'border-[#2a6f4e]/65 bg-[#fcf8ee] hover:border-[#b8332a]'
+                    : 'border-[#d8c8a8] bg-[#f4ecdb] hover:border-[#b8332a]'
               }`}
             >
               <div className="flex items-start gap-2.5">
@@ -204,17 +333,34 @@ export function TavernPanel() {
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1">
-                    <FactionBadge faction={unit.faction} />
+                    {inParty && (
+                      <span className="rounded bg-[#2a6f4e] px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
+                        {slotIdx + 1}号位
+                      </span>
+                    )}
+                    <FactionBadge faction={unit.faction} compact />
                     <QualityBadge quality={unit.quality} />
                     <span className="truncate text-sm font-bold text-[#1e1915]">{unit.name}</span>
+                    {star > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-extrabold text-amber-800 tabular-nums">
+                        <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                        {star}
+                      </span>
+                    )}
                     <span className="rounded bg-[#2b221c] px-1.5 py-0.5 text-[11px] font-bold text-[#f4d58d] tabular-nums">
                       Lv.{unit.level}
                     </span>
+                    {canFuseStar && (
+                      <span className="rounded bg-[#b8332a] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                        可合魄升星
+                      </span>
+                    )}
                   </div>
 
                   <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs font-bold tabular-nums">
-                    <span className="text-[#227a4d]">
+                    <span className={criticallyInjured ? 'text-rose-700' : 'text-[#227a4d]'}>
                       生 {unit.hp}/{stats.maxHp}
+                      {criticallyInjured ? '(重伤)' : ''}
                     </span>
                     <span className="text-[#1d4e89]">
                       气 {unit.mp}/{stats.maxMp}
@@ -249,7 +395,7 @@ export function TavernPanel() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      openUnitModal(unit.uid, 'equip');
+                      openSubPage('train', unit.uid);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg bg-[#b8332a] px-2.5 py-1 text-xs font-bold text-white active:scale-95"
                   >
@@ -262,622 +408,196 @@ export function TavernPanel() {
                       主将
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        doToggleParty(unit.uid);
-                      }}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-bold active:scale-95 ${
-                        inParty
-                          ? 'border border-[#9a8668] bg-white text-[#4a3e33]'
-                          : 'bg-[#2a6f4e] text-white'
-                      }`}
-                    >
-                      {inParty ? '寄存' : '出战'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSwapOriginIdx(null);
+                          setConfirmDismissUid(null);
+                          doToggleParty(unit.uid);
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold active:scale-95 ${
+                          inParty
+                            ? 'border border-[#9a8668] bg-white text-[#4a3e33]'
+                            : 'bg-[#2a6f4e] text-white'
+                        }`}
+                      >
+                        {inParty ? '寄存' : '出战'}
+                      </button>
+                      {!inParty && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDismissUid(isConfirmingDismiss ? null : unit.uid);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-800 active:scale-95"
+                        >
+                          <UserMinus className="h-3 w-3" />
+                          遣散
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
+
+              {isConfirmingDismiss && dismissPreview && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-2 text-xs text-rose-950"
+                >
+                  <span className="tabular-nums">
+                    遣散传功可得：<strong>{dismissPreview.gold}铜</strong>
+                    {dismissPreview.pages > 0 ? ` · 残页×${dismissPreview.pages}` : ''}
+                    {dismissPreview.pills > 0 ? ` · 洗髓丹×${dismissPreview.pills}` : ''}
+                    （装备自动退还，图鉴永久保留）
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDismissUid(null)}
+                      className="rounded-md border border-[#cbb794] bg-white px-2 py-1 text-xs font-bold text-[#5c4f41]"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDismissUid(null);
+                        doDismissFollower(unit.uid);
+                      }}
+                      className="rounded-md bg-[#b8332a] px-2.5 py-1 text-xs font-extrabold text-white"
+                    >
+                      确认遣散
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
       </div>
 
-      {/* 角色培养浮窗 Modal（五槽装备 / 洗髓升品 / 技能书零滚动直达） */}
-      {modalUnit && modalStats && modalQualityMeta && (
+      {/* 阵型羁绊 & 群雄名将谱底部抽屉（单手底部关闭，零远距离 X） */}
+      {showBondsDrawer && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 sm:items-center sm:p-4"
-          onClick={() => setModalUid(null)}
+          onClick={() => setShowBondsDrawer(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60"
         >
           <div
-            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border-2 border-[#c68b2c] bg-[#f6f0e2] text-[#1e1915] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border-t-2 border-[#c68b2c] bg-[#f6f0e2] text-[#1e1915] shadow-2xl safe-bottom"
           >
-            {/* 浮窗固定顶栏：X 绝对定位在最右上角，与下方大号切换按钮彻底隔离防误触 */}
-            <div className="relative shrink-0 border-b border-[#d8c8a8] bg-[#221c18] px-3.5 py-3 text-[#fdf6e3]">
-              <button
-                type="button"
-                aria-label="关闭培养浮窗"
-                onClick={() => setModalUid(null)}
-                className="absolute right-2.5 top-2.5 z-10 rounded-lg border border-white/25 bg-white/10 p-1.5 text-white hover:bg-white/20 active:scale-95"
-              >
-                <X className="h-4 w-4" />
-              </button>
+            <div className="shrink-0 border-b border-[#dfd0b3] bg-[#fcf8ee] px-4 py-3">
+              <h3 className="font-title text-base text-[#1e1915]">阵营共鸣 · 名将情缘 · 群雄名将谱</h3>
+              <p className="mt-0.5 text-xs text-[#5c4f41]">
+                羁绊在出战队列中即时生效；名将谱点亮即永久为全队提供常驻加成（遣散不掉进度）。
+              </p>
+            </div>
 
-              <div className="flex min-w-0 items-center gap-2.5 pr-10">
-                <div
-                  className={`rounded-xl border-2 p-0.5 ${(QUALITY_STYLE[modalUnit.quality] ?? QUALITY_STYLE.common).ringCls}`}
-                >
-                  <ChibiAvatar appearance={modalUnit.appearance} size={46} />
+            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
+              <div>
+                <h4 className="mb-1.5 font-extrabold text-[#6e3b12]">一、名将情缘羁绊（全队生效）</h4>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {HERO_BONDS.map((hb) => {
+                    const active = hb.check(partyUnits);
+                    return (
+                      <div
+                        key={hb.id}
+                        className={`rounded-xl border p-2.5 ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                            : 'border-[#dfd0b3] bg-white text-[#4a3e33]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-extrabold">【{hb.name}】</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              active ? 'bg-emerald-600 text-white' : 'bg-[#efe5cf] text-[#7a6855]'
+                            }`}
+                          >
+                            {active ? '已激活' : hb.requirementText}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] font-semibold">{hb.summary}</p>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <FactionBadge faction={modalUnit.faction} />
-                    <QualityBadge quality={modalUnit.quality} />
-                    <span className="font-title truncate text-base text-white">
-                      {modalUnit.name}
-                    </span>
-                    <span className="rounded bg-[#c68b2c]/30 px-1.5 py-0.5 text-[11px] font-bold text-[#fde047] tabular-nums">
-                      Lv.{modalUnit.level}
-                    </span>
+              </div>
+
+              <div>
+                <h4 className="mb-1.5 font-extrabold text-[#6e3b12]">二、四大阵营共鸣（上阵同阵营 2/3/4 人）</h4>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="rounded-xl border border-[#dfd0b3] bg-white p-2">
+                    <div className="font-extrabold text-[#1d4e89]">魏武谋略</div>
+                    <p className="mt-0.5 text-[11px] text-[#5c4f41]">真气 +12/22/32% · 防御 +8/15/22%</p>
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs font-bold tabular-nums">
-                    <span className="text-emerald-300">生 {modalStats.maxHp}</span>
-                    <span className="text-sky-300">气 {modalStats.maxMp}</span>
-                    <span className="text-amber-300">攻 {modalStats.atk}</span>
-                    <span className="text-orange-200">防 {modalStats.def}</span>
-                    <span className="text-purple-300">速 {modalStats.spd}</span>
+                  <div className="rounded-xl border border-[#dfd0b3] bg-white p-2">
+                    <div className="font-extrabold text-[#2a6f4e]">蜀汉忠义</div>
+                    <p className="mt-0.5 text-[11px] text-[#5c4f41]">攻击 +8/15/24% · 生命 +8/14/22%</p>
+                  </div>
+                  <div className="rounded-xl border border-[#dfd0b3] bg-white p-2">
+                    <div className="font-extrabold text-[#b8332a]">东吴水火</div>
+                    <p className="mt-0.5 text-[11px] text-[#5c4f41]">攻击 +10/18/26% · 速度 +4/7/10%</p>
+                  </div>
+                  <div className="rounded-xl border border-[#dfd0b3] bg-white p-2">
+                    <div className="font-extrabold text-[#6b3fa0]">群雄逐鹿</div>
+                    <p className="mt-0.5 text-[11px] text-[#5c4f41]">生命 +10/18/28% · 速度 +5/8/12%</p>
                   </div>
                 </div>
               </div>
 
-              {/* 独立大号角色切换条（远离右上角关闭按钮，防止移动端误触） */}
-              {sortedRoster.length > 1 && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#2d2520] px-2 py-1">
-                  <button
-                    type="button"
-                    aria-label="上一位角色"
-                    onClick={() => stepModalUnit(-1)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-[#f4d58d] active:scale-95"
-                  >
-                    <ChevronLeft className="h-5 w-5" />
-                    上一位
-                  </button>
-                  <span className="text-xs font-bold text-[#d6cbb7] tabular-nums">
-                    名册 {modalIndex + 1} / {sortedRoster.length}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <h4 className="font-extrabold text-[#6e3b12]">
+                    三、群雄名将谱（已收录 {codex.unlockedCount}/{codex.totalCount}）
+                  </h4>
+                  <span className="font-bold text-[#2a6f4e] tabular-nums">
+                    全队生/攻/防 +{Math.round(codex.hpAtkDefPct * 1000) / 10}%
                   </span>
-                  <button
-                    type="button"
-                    aria-label="下一位角色"
-                    onClick={() => stepModalUnit(1)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-[#f4d58d] active:scale-95"
-                  >
-                    下一位
-                    <ChevronRight className="h-5 w-5" />
-                  </button>
                 </div>
-              )}
-
-              {/* 浮窗内三标签页切换（精简文案 + whitespace-nowrap 彻底解决手机端换行） */}
-              <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'equip', label: '五槽装备', icon: Shield },
-                    { id: 'refine', label: `洗髓 (${ownedPills})`, icon: Sparkles },
-                    { id: 'skills', label: `绝技 (${ownedPages}页)`, icon: BookOpen },
-                  ] as const
-                ).map((t) => {
-                  const Icon = t.icon;
-                  const active = trainTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setTrainTab(t.id);
-                        setPendingBookId(null);
-                      }}
-                      className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-bold transition tabular-nums sm:text-xs ${
-                        active
-                          ? 'bg-[#b8332a] text-white shadow'
-                          : 'bg-[#322a24] text-[#d6cbb7]'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{t.label}</span>
-                    </button>
-                  );
-                })}
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                  {CODEX_UNIT_IDS.map((tplId) => {
+                    const tpl = UNIT_TEMPLATES[tplId];
+                    if (!tpl) return null;
+                    const unlocked = unlockedSet.has(tplId);
+                    return (
+                      <div
+                        key={tplId}
+                        className={`flex items-center gap-1.5 rounded-lg border p-1.5 ${
+                          unlocked
+                            ? 'border-amber-400 bg-white'
+                            : 'border-[#dfd0b3] bg-[#ece3cf]/70 opacity-60 grayscale'
+                        }`}
+                      >
+                        <ChibiAvatar appearance={tpl.appearance} size={26} />
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-extrabold text-[#1e1915]">
+                            {tpl.name}
+                          </div>
+                          <div className="text-[9px] font-bold text-[#7a6855]">
+                            {unlocked ? '已收录' : '未招降'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* 浮窗内部可滚动主体 */}
-            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
-              {/* 1. 五槽位装备面板 */}
-              {trainTab === 'equip' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {EQUIP_SLOTS.map(({ slot, label, statHint }) => {
-                      const eqId = modalUnit.equipment?.[slot];
-                      const eqItem = eqId ? ITEMS[eqId] : null;
-                      const eqStyle = eqItem
-                        ? QUALITY_STYLE[eqItem.quality ?? 'common']
-                        : null;
-
-                      return (
-                        <div
-                          key={slot}
-                          onClick={() => setSlotFilter(slotFilter === slot ? 'all' : slot)}
-                          className={`cursor-pointer rounded-xl border-2 p-2.5 transition ${
-                            slotFilter === slot
-                              ? 'border-[#b8332a] bg-[#fffaf0]'
-                              : eqStyle
-                                ? eqStyle.ringCls
-                                : 'border-dashed border-[#cbb794] bg-white/80'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold text-[#6e5c4a]">{label}</span>
-                            {eqItem ? (
-                              <button
-                                type="button"
-                                title="卸下装备"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  doUnequipSlot(modalUnit.uid, slot);
-                                }}
-                                className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100"
-                              >
-                                卸下
-                              </button>
-                            ) : (
-                              <span className="text-[10px] text-[#9b8a74]">{statHint}</span>
-                            )}
-                          </div>
-                          {eqItem ? (
-                            <>
-                              <div
-                                className={`mt-1 truncate text-xs font-extrabold ${eqStyle?.textCls ?? 'text-[#1e1915]'}`}
-                              >
-                                {eqItem.name}
-                              </div>
-                              <div className="mt-0.5 truncate text-[11px] font-semibold text-[#5c4f41] tabular-nums">
-                                {formatStatBonus(eqItem.statBonus)}
-                              </div>
-                            </>
-                          ) : (
-                            <div className="mt-1.5 text-xs text-[#9b8a74]">点击筛选此槽装备</div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#5c4f41]">
-                        行囊可穿装备（
-                        {slotFilter === 'all'
-                          ? '全部部位'
-                          : EQUIP_SLOTS.find((s) => s.slot === slotFilter)?.label}
-                        ）：
-                      </span>
-                      {slotFilter !== 'all' && (
-                        <button
-                          type="button"
-                          onClick={() => setSlotFilter('all')}
-                          className="font-bold text-[#b8332a]"
-                        >
-                          显示全部
-                        </button>
-                      )}
-                    </div>
-
-                    {visibleEquipItems.length === 0 ? (
-                      <p className="rounded-xl border border-dashed border-[#d8c8a8] bg-white p-3.5 text-center text-xs text-[#8a7965]">
-                        暂无对应部位闲置装备，可前往【出征】刷怪掉落或到【集市】→「五槽装备」选购！
-                      </p>
-                    ) : (
-                      <div className="grid gap-1.5 sm:grid-cols-2">
-                        {visibleEquipItems.map(({ item, qty }) => {
-                          const slotMeta = EQUIP_SLOTS.find((s) => s.slot === item.equipSlot);
-                          const qStyle = QUALITY_STYLE[item.quality ?? 'common'];
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => doEquipItem(modalUnit.uid, item.id)}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-[#cbb794] bg-white px-2.5 py-2 text-left hover:border-[#b8332a] active:scale-[0.99]"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1">
-                                  <span className="rounded bg-[#efe3c8] px-1.5 py-0.5 text-[10px] font-bold text-[#6e3b12]">
-                                    {slotMeta?.label}
-                                  </span>
-                                  <span className={`truncate text-xs font-extrabold ${qStyle.textCls}`}>
-                                    {item.name}
-                                  </span>
-                                  <span className="text-[11px] font-bold text-[#6e5c4a] tabular-nums">
-                                    ×{qty}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-[11px] font-semibold text-[#5c4f41] tabular-nums">
-                                  {formatStatBonus(item.statBonus)}
-                                </div>
-                              </div>
-                              <span className="shrink-0 rounded-lg bg-[#2a6f4e] px-2.5 py-1 text-xs font-bold text-white">
-                                穿戴
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* 2. 洗髓升品面板（含无双专属被动与神品第4绝技槽里程碑展示） */}
-              {trainTab === 'refine' && (() => {
-                const talent = getUnitPassiveTalent(modalUnit.templateId, modalUnit.heroClassId);
-                const talentActive = isPassiveTalentUnlocked(modalUnit.quality);
-                const maxSlots = getMaxActiveSkillSlots(modalUnit.quality);
-                return (
-                <div className="space-y-3">
-                  {/* 无双被动天赋 & 神品技能槽里程碑卡片 */}
-                  <div
-                    className={`rounded-xl border p-3 text-xs ${
-                      talentActive
-                        ? 'border-purple-400 bg-purple-50 text-purple-950'
-                        : 'border-[#dfd0b3] bg-[#fcf8ee] text-[#5c4f41]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-extrabold">
-                        无双专属被动：【{talent.name}】
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
-                          talentActive ? 'bg-purple-600 text-white' : 'bg-[#e6dac2] text-[#6e5c4a]'
-                        }`}
-                      >
-                        {talentActive ? '已觉醒生效' : '晋升无双解锁'}
-                      </span>
-                    </div>
-                    <p className="mt-1 leading-relaxed">{talent.description}</p>
-                    <p className="mt-1.5 font-bold text-[#8c5a2b] tabular-nums">
-                      主动绝技携行槽位：{maxSlots} 槽（{maxSlots >= 4 ? '神品满槽已解锁！' : '晋升【神品】解锁第 4 槽！'}）
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 rounded-xl border border-[#e0d2b6] bg-white p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <QualityBadge quality={modalUnit.quality} />
-                      <span className="text-xs font-bold text-[#5c4f41] tabular-nums">
-                        攻防血气 {Math.round(modalQualityMeta.statMultiplier * 100)}%
-                      </span>
-                      {nextQualityMeta && (
-                        <>
-                          <ArrowRight className="h-4 w-4 text-[#b8332a]" />
-                          <QualityBadge quality={nextQualityMeta.id} />
-                          <span className="text-xs font-extrabold text-[#2a6f4e] tabular-nums">
-                            {Math.round(nextQualityMeta.statMultiplier * 100)}%
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800 tabular-nums">
-                      持有洗髓丹：{ownedPills} 颗
-                    </span>
-                  </div>
-
-                  {nextQualityMeta ? (
-                    <>
-                      <div>
-                        <div className="mb-1 flex items-center justify-between text-xs font-bold tabular-nums">
-                          <span className="text-[#5c4f41]">
-                            洗髓灵气（失败绝不掉品，满 100% 下次必成）
-                          </span>
-                          <span
-                            className={
-                              modalUnit.refinementLuck >= 100
-                                ? 'text-[#b8332a]'
-                                : 'text-[#2a6f4e]'
-                            }
-                          >
-                            {modalUnit.refinementLuck >= 100
-                              ? '100% ★ 下次必成！'
-                              : `${modalUnit.refinementLuck ?? 0}%`}
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#e9dec6]">
-                          <div
-                            className={`h-full transition-all ${
-                              modalUnit.refinementLuck >= 100
-                                ? 'bg-gradient-to-r from-[#b8332a] to-amber-500'
-                                : 'bg-gradient-to-r from-emerald-500 to-teal-500'
-                            }`}
-                            style={{ width: `${Math.min(100, modalUnit.refinementLuck ?? 0)}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5c4f41] tabular-nums">
-                        <span>
-                          本次成功率：
-                          <strong className="text-[#1e1915]">
-                            {modalUnit.refinementLuck >= 100
-                              ? '100%（保底生效）'
-                              : `${Math.round(modalQualityMeta.successRate * 100)}%`}
-                          </strong>
-                          （失败灵气 +{modalQualityMeta.luckGainOnFail}%）
-                        </span>
-                        <span>
-                          消耗：
-                          <strong className="text-[#b8332a]">
-                            洗髓丹 ×{modalQualityMeta.pillCost}
-                          </strong>
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={ownedPills < modalQualityMeta.pillCost}
-                        onClick={() => doRefineQuality(modalUnit.uid)}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#b8332a] py-3 text-sm font-bold text-white shadow active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#c8beae] disabled:text-[#6d6256]"
-                      >
-                        <Sparkles className="h-4 w-4" />
-                        {ownedPills >= modalQualityMeta.pillCost
-                          ? `立即洗髓升品（消耗 ${modalQualityMeta.pillCost} 颗洗髓丹）`
-                          : `洗髓丹不足（还差 ${modalQualityMeta.pillCost - ownedPills} 颗，可清支线或集市购买）`}
-                      </button>
-                    </>
-                  ) : (
-                    <div className="rounded-xl bg-amber-50 p-4 text-center text-sm font-bold text-amber-900">
-                      ★ 【{modalUnit.name}】已登临绝世【神品】，攻防血气 162%（速度平衡增幅）+ 无双被动 + 4 主动绝技槽全面觉醒！
-                    </div>
-                  )}
-                  </div>
-                </div>
-                );
-              })()}
-
-              {/* 3. 绝技四重境界升级（入门 → 精通 → 大成 → 化境）与技能书研习 */}
-              {trainTab === 'skills' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between rounded-xl border border-[#e0d2b6] bg-[#fdf7e7] px-3 py-2 text-xs">
-                    <span className="font-semibold text-[#5c4f41]">
-                      实战施放自动涨熟练度，亦可用【武学残页】灌注并突破境界
-                    </span>
-                    <span className="shrink-0 rounded-lg bg-amber-100 px-2 py-0.5 font-extrabold text-amber-900 tabular-nums">
-                      残页 ×{ownedPages}
-                    </span>
-                  </div>
-
-                  {/* 已习得主动绝技境界升级列表 */}
-                  <div className="space-y-2.5">
-                    {modalUnit.skillIds
-                      .filter((sid) => sid !== 'basic_attack')
-                      .map((sid) => {
-                        const rec = getUnitSkillMastery(modalUnit, sid);
-                        const meta = getSkillMasteryMeta(rec.tier);
-                        const nextTier =
-                          rec.tier < 4 ? ((rec.tier + 1) as SkillMasteryTier) : null;
-                        const nextMeta = nextTier ? getSkillMasteryMeta(nextTier) : null;
-                        const effectiveSkill = getEffectiveSkillDef(sid, rec.tier);
-                        const matchingBook = skillBooks.find(
-                          (b) => b.item.teachesSkillId === sid,
-                        );
-                        const isMax = rec.tier >= 4;
-                        const readyBreakthrough =
-                          !isMax && rec.proficiency >= meta.nextProficiency;
-                        const pct = isMax
-                          ? 100
-                          : Math.min(
-                              100,
-                              Math.round((rec.proficiency / Math.max(1, meta.nextProficiency)) * 100),
-                            );
-
-                        const tierBadgeCls =
-                          rec.tier === 4
-                            ? 'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950'
-                            : rec.tier === 3
-                              ? 'bg-purple-600 text-white'
-                              : rec.tier === 2
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-stone-200 text-stone-800';
-
-                        return (
-                          <div
-                            key={sid}
-                            className="rounded-xl border border-[#dfd0b3] bg-white p-3 shadow-sm"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5">
-                                {effectiveSkill.faction && (
-                                  <FactionBadge faction={effectiveSkill.faction} />
-                                )}
-                                <span className="text-sm font-extrabold text-[#1e1915]">
-                                  {effectiveSkill.name}
-                                </span>
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold leading-none ${tierBadgeCls}`}
-                                >
-                                  {meta.name}
-                                </span>
-                              </div>
-                              <span className="text-[11px] font-bold text-[#6e5c4a] tabular-nums">
-                                耗气 {effectiveSkill.mpCost} · 冷却 {effectiveSkill.cooldown}
-                              </span>
-                            </div>
-
-                            <p className="mt-1 text-xs leading-relaxed text-[#4a3e33]">
-                              {effectiveSkill.description}
-                            </p>
-                            <p className="mt-1 text-[11px] font-semibold text-[#8c5a2b]">
-                              {getMasteryApexNote(sid)}
-                            </p>
-
-                            {!isMax && nextMeta ? (
-                              <div className="mt-2.5 space-y-2 border-t border-[#efe4cd] pt-2">
-                                <div>
-                                  <div className="mb-1 flex items-center justify-between text-[11px] font-bold tabular-nums">
-                                    <span className="text-[#5c4f41]">
-                                      熟练度 → 突破【{nextMeta.name}】
-                                    </span>
-                                    <span
-                                      className={
-                                        readyBreakthrough ? 'text-[#b8332a]' : 'text-[#2a6f4e]'
-                                      }
-                                    >
-                                      {rec.proficiency} / {meta.nextProficiency}
-                                    </span>
-                                  </div>
-                                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#e9dec6]">
-                                    <div
-                                      className={`h-full transition-all ${
-                                        readyBreakthrough ? 'bg-[#b8332a]' : 'bg-[#2a6f4e]'
-                                      }`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                  {readyBreakthrough ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => doBreakthroughSkill(modalUnit.uid, sid)}
-                                      className="flex w-full items-center justify-center gap-1 rounded-xl bg-[#b8332a] py-2 text-xs font-extrabold text-white shadow active:scale-[0.98] tabular-nums"
-                                    >
-                                      <Sparkles className="h-3.5 w-3.5" />
-                                      突破至【{nextMeta.name}】（{meta.breakthroughGold}铜 + {meta.breakthroughPages}残页）
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        disabled={ownedPages <= 0}
-                                        onClick={() =>
-                                          doStudySkill(modalUnit.uid, sid, 'wu_xue_can_ye')
-                                        }
-                                        className="rounded-lg border border-[#c68b2c] bg-[#fdf4df] px-2.5 py-1.5 text-xs font-bold text-[#783f04] active:scale-95 disabled:opacity-40"
-                                      >
-                                        研读残页 +{Math.min(25, meta.nextProficiency - rec.proficiency)}熟练（余{ownedPages}）
-                                      </button>
-                                      {matchingBook && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            doStudySkill(modalUnit.uid, sid, matchingBook.item.id)
-                                          }
-                                          className="rounded-lg bg-[#2a6f4e] px-2.5 py-1.5 text-xs font-bold text-white active:scale-95"
-                                        >
-                                          用同名秘卷 +{Math.min(90, meta.nextProficiency - rec.proficiency)}熟练
-                                        </button>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1 text-center text-[11px] font-extrabold text-amber-900">
-                                ★ 已登临【化境】巅峰，招牌质变全面生效！
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  {/* 行囊新技能书研习区（支持 3 槽上限 / 神品 4 槽，满槽可替换旧技） */}
-                  <div className="border-t border-[#dfd0b3] pt-3">
-                    <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#5c4f41] tabular-nums">
-                      <span>行囊技能书（学习新绝技）：</span>
-                      <span>
-                        已携 {modalUnit.skillIds.filter((id) => id !== 'basic_attack').length}/
-                        {getMaxActiveSkillSlots(modalUnit.quality)} 槽
-                      </span>
-                    </div>
-                    {skillBooks.length === 0 ? (
-                      <p className="rounded-xl border border-dashed border-[#d8c8a8] bg-white p-3 text-center text-xs text-[#8a7965]">
-                        暂无闲置技能书，可在【集市】或偶遇【随机云游商人】时淘到稀有秘卷！
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {skillBooks.map(({ item, qty }) => {
-                          const alreadyLearned = Boolean(
-                            item.teachesSkillId && modalUnit.skillIds.includes(item.teachesSkillId),
-                          );
-                          const sk = item.teachesSkillId ? SKILLS[item.teachesSkillId] : null;
-                          const activeList = modalUnit.skillIds.filter((id) => id !== 'basic_attack');
-                          const slotsFull =
-                            activeList.length >= getMaxActiveSkillSlots(modalUnit.quality);
-                          const isReplacingThis = pendingBookId === item.id;
-
-                          return (
-                            <div
-                              key={item.id}
-                              className="rounded-xl border border-[#d6a95e] bg-[#fffaf0] p-2.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="text-xs font-bold text-[#5c3d15]">
-                                    {item.name}{' '}
-                                    <span className="text-[11px] text-[#8a6d43] tabular-nums">×{qty}</span>
-                                  </div>
-                                  <p className="mt-0.5 line-clamp-1 text-[11px] text-[#5c4f41]">
-                                    {sk?.description ?? item.description}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={alreadyLearned}
-                                  onClick={() => {
-                                    if (slotsFull) {
-                                      setPendingBookId(isReplacingThis ? null : item.id);
-                                    } else {
-                                      doLearnSkillBook(modalUnit.uid, item.id);
-                                    }
-                                  }}
-                                  className="shrink-0 rounded-lg bg-[#b8332a] px-3 py-1.5 text-xs font-bold text-white active:scale-95 disabled:bg-[#c8beae] disabled:text-[#6d6256]"
-                                >
-                                  {alreadyLearned ? '已习得' : slotsFull ? '替换学习' : '学习'}
-                                </button>
-                              </div>
-
-                              {slotsFull && isReplacingThis && (
-                                <div className="mt-2 border-t border-[#e7d4b1] pt-2">
-                                  <p className="mb-1.5 text-[11px] font-bold text-[#8c5a2b]">
-                                    槽位已满（神品可解锁第 4 槽），请选择要替换的旧绝技：
-                                  </p>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {activeList.map((oldId) => (
-                                      <button
-                                        key={oldId}
-                                        type="button"
-                                        onClick={() => {
-                                          doLearnSkillBook(modalUnit.uid, item.id, oldId);
-                                          setPendingBookId(null);
-                                        }}
-                                        className="rounded-lg border border-rose-400 bg-white px-2 py-1 text-[11px] font-bold text-rose-800 active:scale-95"
-                                      >
-                                        替换「{SKILLS[oldId]?.name ?? oldId}」
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+            <div className="shrink-0 border-t border-[#dfd0b3] bg-[#fcf8ee] p-3">
+              <button
+                type="button"
+                onClick={() => setShowBondsDrawer(false)}
+                className="w-full rounded-xl bg-[#2a6f4e] py-2.5 text-sm font-extrabold text-white active:scale-[0.99]"
+              >
+                收起羁绊与名将谱
+              </button>
             </div>
           </div>
         </div>

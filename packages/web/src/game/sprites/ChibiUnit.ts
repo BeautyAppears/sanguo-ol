@@ -1,5 +1,6 @@
 import type { BattleUnit } from '@sanguo/core';
 import Phaser from 'phaser';
+import { shouldFlipChibiX } from '../chibiAssets.js';
 
 const STATUS_SHORT_LABEL: Record<string, { label: string; color: string }> = {
   stun: { label: '晕', color: '#f59e0b' },
@@ -35,6 +36,10 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
 
   private breatheTween?: Phaser.Tweens.Tween;
   private chargeTween?: Phaser.Tweens.Tween;
+  private longPressTimer?: Phaser.Time.TimerEvent;
+  private longPressTriggered = false;
+  private downX = 0;
+  private downY = 0;
   private unitScale: number;
 
   constructor(
@@ -44,6 +49,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     y: number,
     baseScale: number,
     onSelect: (uid: string) => void,
+    onLongPress?: (uid: string) => void,
   ) {
     super(scene, x, y);
     this.uid = unit.uid;
@@ -66,15 +72,23 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     );
     this.add(footShadow);
 
-    // 1. 当前行动脚底流光环
-    this.activeRing = scene.add.ellipse(0, 39 * this.unitScale, 72 * this.unitScale, 20 * this.unitScale, 0xf4c44e, 0.3);
+    // 1. 当前行动脚底流光环（鎏金）
+    this.activeRing = scene.add.ellipse(0, 39 * this.unitScale, 72 * this.unitScale, 20 * this.unitScale, 0xf4c44e, 0.28);
     this.activeRing.setStrokeStyle(2.5, 0xffe082, 0.95);
     this.activeRing.setVisible(false);
     this.add(this.activeRing);
 
-    // 2. 玩家选中目标准星环
-    this.targetRing = scene.add.ellipse(0, 39 * this.unitScale, 78 * this.unitScale, 24 * this.unitScale, 0xef4444, 0.16);
-    this.targetRing.setStrokeStyle(3, unit.side === 'enemy' ? 0xff5a5f : 0x34d399, 0.95);
+    // 2. 玩家选中目标准星环：敌方鲜红圈、友方翠绿圈，一目了然
+    const isEnemy = unit.side === 'enemy';
+    this.targetRing = scene.add.ellipse(
+      0,
+      39 * this.unitScale,
+      82 * this.unitScale,
+      26 * this.unitScale,
+      isEnemy ? 0xef4444 : 0x10b981,
+      isEnemy ? 0.22 : 0.28,
+    );
+    this.targetRing.setStrokeStyle(3.2, isEnemy ? 0xff5a5f : 0x34d399, 1);
     this.targetRing.setVisible(false);
     this.add(this.targetRing);
 
@@ -94,13 +108,11 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
         : 'chibi_fallback_right';
 
     this.sprite = scene.add.image(0, 0, resolvedKey);
-    if (hasHdSprite && unit.side === 'enemy') {
-      this.sprite.setFlipX(true);
+    if (hasHdSprite) {
+      this.sprite.setFlipX(shouldFlipChibiX(unit.appearance.textureKey, unit.side));
     }
     const displayDim = (hasHdSprite ? 92 : 84) * this.unitScale;
     this.sprite.setDisplaySize(displayDim, displayDim);
-    this.sprite.setInteractive({ useHandCursor: true });
-    this.sprite.on('pointerdown', () => onSelect(this.uid));
     this.add(this.sprite);
 
     // 5. 画地成牢能量牢柱覆盖层
@@ -137,7 +149,8 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     this.add(this.hpBarFill);
 
     // 8. 角色名牌（位于脚底投影下方，不遮挡靴子）
-    this.nameLabel = scene.add.text(0, 45 * this.unitScale, unit.name, {
+    const label = `${unit.isHero ? '主角' : unit.slotIndex + 1}·${unit.name}`;
+    this.nameLabel = scene.add.text(0, 45 * this.unitScale, label, {
       fontFamily: '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
       fontSize: `${Math.round(11 * Math.max(0.88, baseScale))}px`,
       fontStyle: 'bold',
@@ -148,6 +161,48 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     });
     this.nameLabel.setOrigin(0.5, 0);
     this.add(this.nameLabel);
+
+    // 小屏上点血条、立绘或名字都能触发：短按选中目标，长按（400ms）查看敌人详情
+    const cancelLongPress = () => {
+      if (this.longPressTimer) {
+        this.longPressTimer.remove(false);
+        this.longPressTimer = undefined;
+      }
+    };
+
+    for (const part of [this.sprite, this.hpBarBg, this.nameLabel]) {
+      part.setInteractive({ useHandCursor: true });
+      part.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        cancelLongPress();
+        this.longPressTriggered = false;
+        this.downX = pointer.x;
+        this.downY = pointer.y;
+        if (onLongPress && this.side === 'enemy') {
+          this.longPressTimer = scene.time.delayedCall(400, () => {
+            this.longPressTriggered = true;
+            this.longPressTimer = undefined;
+            onLongPress(this.uid);
+          });
+        }
+      });
+      part.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+        if (!this.longPressTimer) return;
+        const dist = Phaser.Math.Distance.Between(this.downX, this.downY, pointer.x, pointer.y);
+        if (dist > 16) {
+          cancelLongPress();
+        }
+      });
+      part.on('pointerup', () => {
+        cancelLongPress();
+        if (!this.longPressTriggered) {
+          onSelect(this.uid);
+        }
+        this.longPressTriggered = false;
+      });
+      part.on('pointerout', () => {
+        cancelLongPress();
+      });
+    }
 
     // 9. BOSS 蓄力大招醒目头顶角标
     this.chargeTag = scene.add.text(0, barY - 18, '', {
@@ -186,6 +241,16 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     this.homeX = x;
     this.homeY = y;
     this.setPosition(x, y);
+    this.fitLabels();
+  }
+
+  /** 边缘站位的名字和蓄力提示向场内收，避免被画布裁掉。 */
+  private fitLabels(): void {
+    const width = this.scene.scale.width / (this.scene.registry.get('dpr') || 1);
+    for (const label of [this.nameLabel, this.chargeTag]) {
+      const margin = label.width / 2 + 3;
+      label.setX(Phaser.Math.Clamp(this.homeX, margin, width - margin) - this.homeX);
+    }
   }
 
   public syncUnit(unit: BattleUnit, isActive: boolean, isTargeted: boolean): void {
@@ -200,14 +265,14 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     }
 
     this.activeRing.setVisible(unit.alive && isActive);
-    this.targetRing.setVisible(unit.alive && isTargeted);
+    this.targetRing.setVisible(isTargeted && (unit.alive || unit.side === 'ally'));
 
     // BOSS 蓄力大招红光预警
     const isCharging = Boolean(unit.alive && unit.charging);
     this.chargeAura.setVisible(isCharging);
     this.chargeTag.setVisible(isCharging);
     if (isCharging && unit.charging) {
-      this.chargeTag.setText(`⚡ 蓄力：${unit.charging.name}`);
+      this.chargeTag.setText(`⚡ ${unit.charging.name}`);
       if (!this.chargeTween) {
         this.chargeTween = this.scene.tweens.add({
           targets: this.chargeAura,
@@ -225,6 +290,8 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       this.chargeTween = undefined;
       this.chargeAura.setScale(1).setAlpha(0.22);
     }
+
+    this.fitLabels();
 
     // 状态标签与头顶视觉表现
     this.statusGroup.removeAll(true);
@@ -266,7 +333,7 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
 
     // 存活 / 阵亡 / 已招降表现
     if (!unit.alive) {
-      this.setAlpha(unit.captured ? 0 : 0.25);
+      this.setAlpha(unit.captured ? 0 : isTargeted ? 0.7 : 0.25);
       this.sprite.setTint(0x6b7280);
       this.breatheTween?.pause();
     } else {
@@ -324,8 +391,12 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     });
   }
 
-  /** 修复 #11：销毁角色时停止并移除全部循环 Tween，防止连续爬塔累积残留补间 */
+  /** 修复 #11：销毁角色时停止并移除全部循环 Tween 与长按定时器 */
   public override destroy(fromScene?: boolean): void {
+    if (this.longPressTimer) {
+      this.longPressTimer.remove(false);
+      this.longPressTimer = undefined;
+    }
     if (this.breatheTween) {
       this.breatheTween.stop();
       this.breatheTween.remove();
