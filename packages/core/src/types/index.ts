@@ -229,6 +229,12 @@ export interface UnitTemplate {
   lore: string;
 }
 
+/** 单个装备槽位的强化等级（0~10）与精炼词条（换更强装备时自动免费继承） */
+export interface EquipSlotEnhancement {
+  level: number;
+  affixId?: string;
+}
+
 /** 玩家拥有的角色/随从持久化实例 */
 export interface RosterUnit {
   uid: string;
@@ -256,6 +262,8 @@ export interface RosterUnit {
   skillMastery?: Record<string, SkillMasteryRecord>;
   /** 五槽位装备映射（武器/头饰/衣服/护腕/鞋子） */
   equipment: Partial<Record<EquipSlot, string>>;
+  /** 五槽位强化等级与精炼词条（换装备不丢失） */
+  slotEnhancements?: Partial<Record<EquipSlot, EquipSlotEnhancement>>;
   /** 野外招降随机觉醒的先天特性 ID（珍品 / 奇才 / 天命奇才） */
   innateTraitId?: string;
   /** 预留坐骑槽位 ID */
@@ -352,6 +360,8 @@ export interface BattleState {
   capturedTemplates: Array<{ templateId: string; level: number; name: string }>;
   /** 本场我方各单位释放主动技能的次数统计，战后自动转化为技能熟练度 */
   skillUsageCounts: Record<string, Record<string, number>>;
+  /** 本场战斗已使用的元宝原地复活次数（每场上限 2 次） */
+  reviveCount?: number;
 }
 
 export type BattleCommand =
@@ -616,6 +626,10 @@ export interface GameState {
   playerName: string;
   heroClassId: HeroClassId;
   gold: number;
+  /** 第二稀有货币【元宝】（首通/支线/爬塔/图鉴免费产出，用于原地复活、天命十连抽、洗特性与洗词条） */
+  yuanbao: number;
+  /** 天命抽奖距离保底金色天命的累计抽数（0~29） */
+  gachaPity?: number;
   /** 当前编入出战队的 uid（最多 4 人，主角始终在队中） */
   partyIds: string[];
   /** 所有已拥有角色（主角 + 随从，含驿馆寄存） */

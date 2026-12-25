@@ -8,6 +8,7 @@ export * from './data/traits.js';
 export * from './data/bonds.js';
 export * from './data/encounters.js';
 export * from './data/banter.js';
+export * from './data/forge.js';
 export * from './data/mastery.js';
 export * from './data/skills.js';
 export * from './data/items.js';

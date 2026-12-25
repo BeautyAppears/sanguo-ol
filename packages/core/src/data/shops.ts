@@ -13,10 +13,12 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   heifeng: {
     generalItemIds: [
       'jin_chuang_yao',
+      'qing_xin_dan',
       'da_huan_dan',
       'huan_hun_san',
       'chu_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_bronze_blade',
@@ -30,11 +32,13 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   xiaopei: {
     generalItemIds: [
       'jin_chuang_yao',
+      'qing_xin_dan',
       'da_huan_dan',
       'huan_hun_san',
       'chu_ji_zhao_xiang_fu',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_silver_spear',
@@ -50,11 +54,13 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   hulao: {
     // 洗髓丹从常驻商铺下架，回归稀缺硬通货（主要靠 BOSS / 支线 / 爬塔 / 随机游商产出）
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_silver_spear',
@@ -71,11 +77,13 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   xuchang: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_fangtian_halberd',
@@ -87,12 +95,14 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   guandu: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'jiu_zhuan_jin_dan',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_fangtian_halberd',
@@ -104,12 +114,14 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   chibi: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'jiu_zhuan_jin_dan',
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_qinggang_sword',
@@ -121,6 +133,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   jingxiang: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'jiu_zhuan_jin_dan',
@@ -128,6 +141,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_qinggang_sword',
@@ -139,6 +153,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   wuzhang: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'jiu_zhuan_jin_dan',
@@ -146,6 +161,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_qinggang_sword',
@@ -157,6 +173,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
   },
   jiutian: {
     generalItemIds: [
+      'qing_xin_dan',
       'da_huan_dan',
       'yu_lu_hui_chun',
       'jiu_zhuan_jin_dan',
@@ -164,6 +181,7 @@ export const REGION_SHOPS: Record<RegionId, RegionShopStock> = {
       'huan_hun_san',
       'zhong_ji_zhao_xiang_fu',
       'wu_xue_can_ye',
+      'xuan_tie_shi',
     ],
     armoryItemIds: [
       'weapon_qinggang_sword',

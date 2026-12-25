@@ -62,11 +62,19 @@ export function GmPanel({ onBack }: GmPanelProps) {
       return next;
     }, `已发放 ${amount.toLocaleString()} 铜钱！`);
 
+  const addYuanbao = (amount: number) =>
+    applyGmMutation((prev) => {
+      const next = cloneState(prev);
+      next.yuanbao = (next.yuanbao ?? 0) + amount;
+      return next;
+    }, `已发放 ${amount.toLocaleString()} 元宝！`);
+
   const addAllSupplies = () =>
     applyGmMutation((prev) => {
       const next = cloneState(prev);
       const bundle: Record<string, number> = {
         jin_chuang_yao: 20,
+        qing_xin_dan: 20,
         da_huan_dan: 20,
         huan_hun_san: 15,
         yu_lu_hui_chun: 15,
@@ -74,6 +82,7 @@ export function GmPanel({ onBack }: GmPanelProps) {
         tai_yi_qun_xian: 15,
         xi_sui_dan: 50,
         wu_xue_can_ye: 120,
+        xuan_tie_shi: 100,
         chu_ji_zhao_xiang_fu: 20,
         zhong_ji_zhao_xiang_fu: 20,
       };
@@ -83,7 +92,7 @@ export function GmPanel({ onBack }: GmPanelProps) {
         }
       }
       return next;
-    }, '全套丹药、招降符、洗髓丹(+50)与残页(+120)已入袋！');
+    }, '全套丹药(含清心解毒丹)、玄铁精石(+100)、洗髓丹(+50)与残页(+120)已入袋！');
 
   const addTopGearAndBooks = () =>
     applyGmMutation((prev) => {
@@ -252,27 +261,34 @@ export function GmPanel({ onBack }: GmPanelProps) {
             <Coins className="h-3.5 w-3.5 text-[#b8332a]" />
             一、铜钱 · 丹药 · 神装与秘卷
           </h3>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-            <button
-              type="button"
-              onClick={() => addGold(10000)}
-              className="rounded-xl bg-[#2a6f4e] px-2.5 py-2 font-bold text-white active:scale-95"
-            >
-              +10,000 铜钱
-            </button>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => addGold(99999)}
-              className="rounded-xl bg-[#b8332a] px-2.5 py-2 font-bold text-white active:scale-95"
+              className="rounded-xl bg-[#2a6f4e] px-2.5 py-2 font-bold text-white active:scale-95"
             >
               +99,999 铜钱
+            </button>
+            <button
+              type="button"
+              onClick={() => addYuanbao(1000)}
+              className="rounded-xl bg-fuchsia-700 px-2.5 py-2 font-bold text-white active:scale-95"
+            >
+              +1,000 元宝
+            </button>
+            <button
+              type="button"
+              onClick={() => addYuanbao(5000)}
+              className="rounded-xl bg-purple-800 px-2.5 py-2 font-bold text-white active:scale-95"
+            >
+              +5,000 元宝
             </button>
             <button
               type="button"
               onClick={addAllSupplies}
               className="rounded-xl border border-[#c68b2c] bg-[#fff8e6] px-2.5 py-2 font-extrabold text-[#6e3b12] active:scale-95"
             >
-              全补给+洗髓+残页
+              补给+精石+解毒丹
             </button>
             <button
               type="button"
@@ -280,6 +296,13 @@ export function GmPanel({ onBack }: GmPanelProps) {
               className="rounded-xl border border-purple-400 bg-purple-50 px-2.5 py-2 font-extrabold text-purple-900 active:scale-95"
             >
               紫金神装+全技能书
+            </button>
+            <button
+              type="button"
+              onClick={() => addGold(10000)}
+              className="rounded-xl border border-emerald-400 bg-emerald-50 px-2.5 py-2 font-bold text-emerald-900 active:scale-95"
+            >
+              +10,000 铜钱
             </button>
           </div>
         </section>

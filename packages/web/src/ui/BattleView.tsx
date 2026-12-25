@@ -2,11 +2,13 @@ import {
   ALL_STAGES,
   calculateCaptureChance,
   getBattleItemEffect,
+  getBattleReviveYuanbaoCost,
   getEffectiveSkillDef,
   getSkillDef,
   getSkillMasteryMeta,
   isStageUnlocked,
   ITEMS,
+  MAX_BATTLE_REVIVES,
   type BattleUnit,
   type ItemDef,
   type SkillDef,
@@ -35,6 +37,7 @@ import type Phaser from 'phaser';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import { InnateTraitBadge, STATUS_DISPLAY } from '../components/FactionBadge.js';
+import { YuanbaoIcon } from '../components/YuanbaoIcon.js';
 import { mountBattlePhaser, resizeBattlePhaser } from '../game/config.js';
 import { battleBus } from '../game/eventBus.js';
 import { useSoundMuted } from '../game/soundEngine.js';
@@ -95,6 +98,7 @@ export function BattleView() {
     dispatchBattleCommand,
     closeBattleAndReturnTown,
     retryCurrentStage,
+    doReviveInBattleWithYuanbao,
     doSwitchRegion,
     startStageBattle,
     startTowerBattle,
@@ -1144,6 +1148,12 @@ export function BattleView() {
                   <span>{battleSummary.autoTowerRun && battleSummary.autoTowerRun.floorsCleared > 1 ? '累计赏银' : '获得赏银'}</span>
                   <span className="text-[#b8332a]">+{battleSummary.gold} 铜钱</span>
                 </div>
+                {battleSummary.yuanbaoGained && battleSummary.yuanbaoGained > 0 ? (
+                  <div className="flex justify-between font-bold tabular-nums">
+                    <span>首通 / 图鉴元宝</span>
+                    <span className="text-fuchsia-700">+{battleSummary.yuanbaoGained} 元宝</span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between font-bold tabular-nums">
                   <span>{battleSummary.autoTowerRun && battleSummary.autoTowerRun.floorsCleared > 1 ? '累计历练经验' : '全队历练经验'}</span>
                   <span className="text-[#2a6f4e]">+{battleSummary.exp} EXP</span>
@@ -1260,6 +1270,19 @@ export function BattleView() {
               {battleSummary.outcome === 'defeat' ||
               battleSummary.autoTowerStopReason === 'injured' ? (
                 <>
+                  {battleSummary.outcome === 'defeat' &&
+                    (battle.reviveCount ?? 0) < MAX_BATTLE_REVIVES && (
+                      <button
+                        type="button"
+                        onClick={doReviveInBattleWithYuanbao}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-amber-300 bg-gradient-to-r from-[#b8332a] via-[#a62921] to-[#c68b2c] px-3 py-3 text-sm font-extrabold text-white shadow-lg active:scale-[0.98] tabular-nums"
+                      >
+                        <YuanbaoIcon className="h-4 w-4 shrink-0" />
+                        <span>
+                          花 {getBattleReviveYuanbaoCost(battle.reviveCount ?? 0)} 元宝 · 原地满血复活再战！（保留敌方残血 · 余 {gameState?.yuanbao ?? 0}）
+                        </span>
+                      </button>
+                    )}
                   {battleSummary.mode === 'stage' && (
                     <button
                       type="button"

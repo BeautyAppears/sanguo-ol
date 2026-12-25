@@ -7,6 +7,25 @@ import {
 } from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
 import { getEncounterDef, pickRandomEncounter } from '../data/encounters.js';
+import {
+  AFFIX_UNLOCK_ENHANCE_LEVEL,
+  GACHA_EPIC_ITEMS,
+  GACHA_EPIC_UNITS,
+  GACHA_GOLD_PITY_THRESHOLD,
+  GACHA_LEGENDARY_ITEMS,
+  GACHA_LEGENDARY_UNITS,
+  GACHA_RARE_DROPS,
+  GACHA_SINGLE_COST,
+  GACHA_TEN_COST,
+  GACHA_UNLOCK_LEVEL,
+  getBattleReviveYuanbaoCost,
+  getEquipAffixDef,
+  getSlotEnhanceCost,
+  MAX_BATTLE_REVIVES,
+  MAX_SLOT_ENHANCE_LEVEL,
+  rollEquipAffix,
+  type GachaRewardItem,
+} from '../data/forge.js';
 import { getItemDef, ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
 import { getSkillMasteryMeta } from '../data/mastery.js';
@@ -147,14 +166,18 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
     playerName: cleanName,
     heroClassId,
     gold: 180,
+    yuanbao: 200,
+    gachaPity: 0,
     partyIds: [heroUid],
     roster: [hero],
     inventory: {
       jin_chuang_yao: 4,
+      qing_xin_dan: 2,
       chu_ji_zhao_xiang_fu: 3,
       huan_hun_san: 1,
       xi_sui_dan: 2,
       wu_xue_can_ye: 3,
+      xuan_tie_shi: 6,
       boots_swift_cloth: 1,
     },
     currentRegionId: 'heifeng',
@@ -199,12 +222,16 @@ export function createNewGameState(playerName: string, heroClassId: HeroClassId)
 
 const VALID_CODEX_SET = new Set(CODEX_UNIT_IDS);
 
-function registerCodexUnit(state: GameState, templateId: string): void {
-  if (!VALID_CODEX_SET.has(templateId)) return;
+function registerCodexUnit(state: GameState, templateId: string): boolean {
+  if (!VALID_CODEX_SET.has(templateId)) return false;
   state.unlockedCodexIds = state.unlockedCodexIds ?? [];
   if (!state.unlockedCodexIds.includes(templateId)) {
     state.unlockedCodexIds.push(templateId);
+    // 首次点亮群雄名将谱新图鉴，自动赠送 40 元宝收集奖励
+    state.yuanbao = (state.yuanbao ?? 0) + 40;
+    return true;
   }
+  return false;
 }
 
 /** 计算角色在当前存档语境下的真实五维（含星级、先天特性、装备、无双被动、当前出战羁绊、名将谱图鉴与声望侠名光环） */
@@ -963,6 +990,7 @@ export function applyBattleVictory(
     innateTraitId?: string;
   }>;
   triggeredEncounterId?: string;
+  yuanbaoGained: number;
 } {
   const state = deepClone(prev);
   const stage = getStageDef(stageId);
@@ -1038,6 +1066,7 @@ export function applyBattleVictory(
     level: number;
     innateTraitId?: string;
   }> = [];
+  let yuanbaoGained = 0;
   for (const cap of reward.capturedUnits) {
     const traitId = rollInnateTrait(rng);
     const follower = instantiateFollower(
@@ -1048,7 +1077,9 @@ export function applyBattleVictory(
       traitId,
     );
     state.roster.push(follower);
-    registerCodexUnit(state, follower.templateId);
+    if (registerCodexUnit(state, follower.templateId)) {
+      yuanbaoGained += 40;
+    }
     state.questStats.totalCaptures += 1;
     if (state.partyIds.length < MAX_PARTY_SIZE) {
       state.partyIds.push(follower.uid);
@@ -1067,6 +1098,9 @@ export function applyBattleVictory(
   const firstClear = !state.clearedStageIds.includes(stageId);
   if (firstClear) {
     state.clearedStageIds.push(stageId);
+    const firstClearYuanbao = stage.isBossStage ? 100 : 30;
+    state.yuanbao = (state.yuanbao ?? 0) + firstClearYuanbao;
+    yuanbaoGained += firstClearYuanbao;
     // 修复 #5：首通剧情与通关进度一并持久化，防止结算/对话中途刷新永久丢失分支奖励
     if (stage.postStoryId) {
       state.pendingStoryId = stage.postStoryId;
@@ -1128,6 +1162,7 @@ export function applyBattleVictory(
     merchantNotice,
     capturedWithTraits,
     triggeredEncounterId,
+    yuanbaoGained,
   };
 }
 
@@ -1145,6 +1180,7 @@ export function applyTowerVictory(
   milestoneItems: Array<{ itemId: string; quantity: number }>;
   gold: number;
   exp: number;
+  yuanbaoGained: number;
 } {
   const state = deepClone(prev);
   const floorDef = getTowerFloorDef(floor);
@@ -1208,12 +1244,15 @@ export function applyTowerVictory(
   }
 
   const milestoneItems: Array<{ itemId: string; quantity: number }> = [];
+  let yuanbaoGained = 0;
   if (
     floorDef.milestoneItems &&
     floorDef.milestoneItems.length > 0 &&
     !state.tower.claimedMilestones.includes(floor)
   ) {
     state.tower.claimedMilestones.push(floor);
+    state.yuanbao = (state.yuanbao ?? 0) + 80;
+    yuanbaoGained = 80;
     for (const reward of floorDef.milestoneItems) {
       state.inventory[reward.itemId] = (state.inventory[reward.itemId] ?? 0) + reward.quantity;
       milestoneItems.push({ ...reward });
@@ -1231,6 +1270,7 @@ export function applyTowerVictory(
     milestoneItems,
     gold: floorDef.rewardGold,
     exp: floorDef.rewardExp,
+    yuanbaoGained,
   };
 }
 
@@ -1627,6 +1667,7 @@ export function claimSideQuestReward(
   state.completedQuestIds = state.completedQuestIds ?? [];
   state.completedQuestIds.push(quest.id);
   state.gold += quest.rewardGold;
+  state.yuanbao = (state.yuanbao ?? 0) + 50;
   for (const reward of quest.rewardItems) {
     state.inventory[reward.itemId] = (state.inventory[reward.itemId] ?? 0) + reward.quantity;
   }
@@ -1637,7 +1678,7 @@ export function claimSideQuestReward(
   return {
     state,
     ok: true,
-    message: `支线【${quest.title}】悬赏已领！获 ${quest.rewardGold} 铜钱与丰厚物资！`,
+    message: `支线【${quest.title}】悬赏已领！获 ${quest.rewardGold} 铜钱、50 元宝与丰厚物资！`,
   };
 }
 
@@ -1755,5 +1796,411 @@ export function applyEncounterChoice(
     goldDelta: netGold,
     items: outcome.items,
     reputationDelta: outcome.reputationDelta,
+  };
+}
+
+/** 战败后支付元宝换取原地满血复活（每场限 2 次：第 1 次 30 元宝，第 2 次 60 元宝） */
+export function spendYuanbaoForBattleRevive(
+  prev: GameState,
+  reviveCountSoFar: number,
+): { state: GameState; ok: boolean; cost: number; message: string } {
+  const state = deepClone(prev);
+  if (reviveCountSoFar >= MAX_BATTLE_REVIVES) {
+    return {
+      state,
+      ok: false,
+      cost: 0,
+      message: `本场战斗最多原地复活 ${MAX_BATTLE_REVIVES} 次，请先回驿馆休整强化后再战！`,
+    };
+  }
+  const cost = getBattleReviveYuanbaoCost(reviveCountSoFar);
+  const owned = state.yuanbao ?? 0;
+  if (owned < cost) {
+    return {
+      state,
+      ok: false,
+      cost,
+      message: `元宝不足！原地复活需要 ${cost} 元宝（当前持有 ${owned} 元宝）。`,
+    };
+  }
+  state.yuanbao = owned - cost;
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    cost,
+    message: `消耗 ${cost} 元宝，全队原地满血满气复活再战！`,
+  };
+}
+
+/**
+ * 易筋重洗先天特性（先扣费并返回预览新特性 ID，由玩家对比后选择替换或保留）：
+ * 支持消耗 1 颗洗髓丹，或 20 元宝；重洗保底必出一条特性（且尽量避开与当前完全相同的 ID）。
+ */
+export function rollUnitInnateTraitPreview(
+  prev: GameState,
+  uid: string,
+  payBy: 'pill' | 'yuanbao',
+  rng: RngFn = () => Math.random(),
+): { state: GameState; ok: boolean; candidateTraitId?: string; message: string } {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  if (!unit) return { state, ok: false, message: '未找到指定角色。' };
+
+  if (payBy === 'pill') {
+    const owned = state.inventory.xi_sui_dan ?? 0;
+    if (owned < 1) return { state, ok: false, message: '洗髓丹不足（需 1 颗洗髓丹）。' };
+    if (owned === 1) delete state.inventory.xi_sui_dan;
+    else state.inventory.xi_sui_dan = owned - 1;
+  } else {
+    const owned = state.yuanbao ?? 0;
+    if (owned < 20) return { state, ok: false, message: '元宝不足（需 20 元宝）。' };
+    state.yuanbao = owned - 20;
+  }
+
+  // 重洗必出特性（将 0.15~1.0 映射到 rollInnateTrait 保证 100% 有特性产出）
+  let candidate: string | undefined;
+  for (let i = 0; i < 6; i += 1) {
+    const rolled = rollInnateTrait(() => 0.16 + rng() * 0.84);
+    if (rolled && rolled !== unit.innateTraitId) {
+      candidate = rolled;
+      break;
+    }
+    if (rolled) candidate = rolled;
+  }
+  const traitDef = getInnateTraitDef(candidate);
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    candidateTraitId: candidate,
+    message: `洗出新先天特性【${traitDef?.name ?? '未知'}】，可对比后决定是否替换！`,
+  };
+}
+
+/** 确认将预览出的先天特性写入角色，并同步更新当前血气上限 */
+export function confirmUnitInnateTrait(
+  prev: GameState,
+  uid: string,
+  traitId: string,
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  const trait = getInnateTraitDef(traitId);
+  if (!unit || !trait) return { state, ok: false, message: '无效的角色或先天特性。' };
+
+  unit.innateTraitId = trait.id;
+  const stats = computeUnitStatsInGame(state, unit);
+  unit.hp = Math.min(stats.maxHp, unit.hp);
+  unit.mp = Math.min(stats.maxMp, unit.mp);
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    message: `【${unit.name}】已换上先天特性【${trait.name}】（${trait.summary}）！`,
+  };
+}
+
+/** 强化角色指定装备槽位（+1~+10，每级让该槽位装备基础属性 +12%，+3 自动觉醒首条词条，换装永久继承） */
+export function enhanceUnitEquipSlot(
+  prev: GameState,
+  uid: string,
+  slot: EquipSlot,
+  rng: RngFn = () => Math.random(),
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  if (!unit) return { state, ok: false, message: '未找到指定角色。' };
+
+  unit.slotEnhancements = unit.slotEnhancements ?? {};
+  const cur = unit.slotEnhancements[slot] ?? { level: 0 };
+  if (cur.level >= MAX_SLOT_ENHANCE_LEVEL) {
+    return { state, ok: false, message: `该槽位已强化至满级 +${MAX_SLOT_ENHANCE_LEVEL}！` };
+  }
+
+  const cost = getSlotEnhanceCost(cur.level);
+  if (state.gold < cost.gold) {
+    return { state, ok: false, message: `铜钱不足！强化至 +${cur.level + 1} 需 ${cost.gold} 铜钱。` };
+  }
+  const ownedStones = state.inventory.xuan_tie_shi ?? 0;
+  if (cost.stones > 0 && ownedStones < cost.stones) {
+    return {
+      state,
+      ok: false,
+      message: `玄铁精石不足！需 ${cost.stones} 颗（当前 ${ownedStones} 颗，商铺或抽奖可得）。`,
+    };
+  }
+
+  state.gold -= cost.gold;
+  if (cost.stones > 0) {
+    const left = ownedStones - cost.stones;
+    if (left <= 0) delete state.inventory.xuan_tie_shi;
+    else state.inventory.xuan_tie_shi = left;
+  }
+
+  const nextLevel = cur.level + 1;
+  let unlockedAffixName: string | null = null;
+  let affixId = cur.affixId;
+  if (nextLevel >= AFFIX_UNLOCK_ENHANCE_LEVEL && !affixId) {
+    affixId = rollEquipAffix(rng);
+    unlockedAffixName = getEquipAffixDef(affixId)?.name ?? null;
+  }
+  unit.slotEnhancements[slot] = { level: nextLevel, affixId };
+
+  const afterStats = computeUnitStatsInGame(state, unit);
+  unit.hp = Math.min(afterStats.maxHp, unit.hp);
+  unit.mp = Math.min(afterStats.maxMp, unit.mp);
+  state.updatedAt = Date.now();
+
+  return {
+    state,
+    ok: true,
+    message: `★ 强化成功！槽位晋升至 +${nextLevel}（装备属性 +${nextLevel * 12}%）${
+      unlockedAffixName ? `，并免费觉醒词条【${unlockedAffixName}】` : ''
+    }！`,
+  };
+}
+
+/** 重洗装备槽位精炼词条（先扣费生成预览词条，玩家可对比后决定替换或保留） */
+export function rollSlotAffixPreview(
+  prev: GameState,
+  uid: string,
+  slot: EquipSlot,
+  payBy: 'stone' | 'yuanbao',
+  rng: RngFn = () => Math.random(),
+): { state: GameState; ok: boolean; candidateAffixId?: string; message: string } {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  if (!unit) return { state, ok: false, message: '未找到指定角色。' };
+
+  const cur = unit.slotEnhancements?.[slot];
+  if (!cur || cur.level < AFFIX_UNLOCK_ENHANCE_LEVEL) {
+    return {
+      state,
+      ok: false,
+      message: `需先将该槽位强化至 +${AFFIX_UNLOCK_ENHANCE_LEVEL} 解锁词条槽后再重洗！`,
+    };
+  }
+
+  if (payBy === 'stone') {
+    const ownedStones = state.inventory.xuan_tie_shi ?? 0;
+    if (ownedStones < 2 || state.gold < 100) {
+      return { state, ok: false, message: '材料不足（洗词条需 玄铁精石×2 + 100 铜钱）。' };
+    }
+    state.gold -= 100;
+    const left = ownedStones - 2;
+    if (left <= 0) delete state.inventory.xuan_tie_shi;
+    else state.inventory.xuan_tie_shi = left;
+  } else {
+    const owned = state.yuanbao ?? 0;
+    if (owned < 15) return { state, ok: false, message: '元宝不足（需 15 元宝）。' };
+    state.yuanbao = owned - 15;
+  }
+
+  let candidate = rollEquipAffix(rng);
+  for (let i = 0; i < 4 && candidate === cur.affixId; i += 1) {
+    candidate = rollEquipAffix(rng);
+  }
+  const def = getEquipAffixDef(candidate);
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    candidateAffixId: candidate,
+    message: `精炼出新词条【${def?.name ?? '未知'}】，可对比后决定是否替换！`,
+  };
+}
+
+/** 确认替换指定装备槽位的精炼词条 */
+export function confirmSlotAffix(
+  prev: GameState,
+  uid: string,
+  slot: EquipSlot,
+  affixId: string,
+): { state: GameState; ok: boolean; message: string } {
+  const state = deepClone(prev);
+  const unit = state.roster.find((u) => u.uid === uid);
+  const def = getEquipAffixDef(affixId);
+  if (!unit || !def) return { state, ok: false, message: '无效的角色或精炼词条。' };
+
+  unit.slotEnhancements = unit.slotEnhancements ?? {};
+  const cur = unit.slotEnhancements[slot] ?? { level: AFFIX_UNLOCK_ENHANCE_LEVEL };
+  unit.slotEnhancements[slot] = { level: cur.level, affixId: def.id };
+  const afterStats = computeUnitStatsInGame(state, unit);
+  unit.hp = Math.min(afterStats.maxHp, unit.hp);
+  unit.mp = Math.min(afterStats.maxMp, unit.mp);
+  state.updatedAt = Date.now();
+  return {
+    state,
+    ok: true,
+    message: `槽位已刻印精炼词条【${def.name}】（${def.summary}）！`,
+  };
+}
+
+/**
+ * 天命聚宝阁单抽 / 十连抽：
+ * - 单抽 80 元宝，十连 720 元宝（9 折，十连必出至少 1 个紫/金极品）；
+ * - 每满 30 抽硬保底 1 件金色天命大奖（神装 / 天命特性名将 / 洗髓丹×5）；
+ * - 抽到的名将自动入名册并点亮图鉴，装备与材料自动入行囊。
+ */
+export function executeGachaPull(
+  prev: GameState,
+  count: 1 | 10,
+  rng: RngFn = () => Math.random(),
+): {
+  state: GameState;
+  ok: boolean;
+  rewards: GachaRewardItem[];
+  message: string;
+} {
+  const state = deepClone(prev);
+  const heroLevel = Math.max(1, state.roster.find((u) => u.isHero)?.level ?? 1);
+  if (heroLevel < GACHA_UNLOCK_LEVEL) {
+    return {
+      state,
+      ok: false,
+      rewards: [],
+      message: `主角达到 Lv.${GACHA_UNLOCK_LEVEL} 才开放天命聚宝阁（当前 Lv.${heroLevel}）！`,
+    };
+  }
+
+  const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
+  const owned = state.yuanbao ?? 0;
+  if (owned < cost) {
+    return {
+      state,
+      ok: false,
+      rewards: [],
+      message: `元宝不足！${count === 10 ? '十连抽' : '单抽'}需要 ${cost} 元宝（当前持有 ${owned} 元宝）。`,
+    };
+  }
+
+  state.yuanbao = owned - cost;
+  let pity = state.gachaPity ?? 0;
+  const rewards: GachaRewardItem[] = [];
+  let hasEpicOrBetterInTen = false;
+
+  const pickArr = <T>(arr: T[]): T => arr[Math.floor(rng() * arr.length) % arr.length];
+
+  for (let i = 0; i < count; i += 1) {
+    pity += 1;
+    const isLastOfTen = count === 10 && i === count - 1;
+    let tier: 'legendary' | 'epic' | 'rare';
+    const roll = rng();
+
+    if (pity >= GACHA_GOLD_PITY_THRESHOLD || roll < 0.08) {
+      tier = 'legendary';
+      pity = 0;
+    } else if (roll < 0.32 || (isLastOfTen && !hasEpicOrBetterInTen)) {
+      tier = 'epic';
+    } else {
+      tier = 'rare';
+    }
+
+    if (tier === 'legendary' || tier === 'epic') {
+      hasEpicOrBetterInTen = true;
+    }
+
+    if (tier === 'legendary') {
+      // 40% 出自带金色先天特性的天命名将，60% 出金品毕业神装或大量洗髓丹
+      if (rng() < 0.4) {
+        const tplId = pickArr(GACHA_LEGENDARY_UNITS);
+        const traitId = rng() < 0.65 ? 'destiny_prodigy' : 'peerless_warlord';
+        const follower = instantiateFollower(tplId, heroLevel, '天命聚宝阁招募', 'epic', traitId);
+        state.roster.push(follower);
+        registerCodexUnit(state, follower.templateId);
+        if (state.partyIds.length < MAX_PARTY_SIZE) {
+          state.partyIds.push(follower.uid);
+        }
+        rewards.push({
+          kind: 'unit',
+          rarity: 'legendary',
+          label: follower.name,
+          subLabel: `天命名将 · ${getInnateTraitDef(traitId)?.name ?? '奇才'}`,
+          templateId: tplId,
+          innateTraitId: traitId,
+        });
+      } else {
+        const drop = pickArr(GACHA_LEGENDARY_ITEMS);
+        const def = getItemDef(drop.itemId);
+        state.inventory[drop.itemId] = (state.inventory[drop.itemId] ?? 0) + drop.quantity;
+        rewards.push({
+          kind: 'item',
+          rarity: 'legendary',
+          label: def.name,
+          subLabel: drop.quantity > 1 ? `神品奇珍 ×${drop.quantity}` : '金品毕业神装',
+          itemId: drop.itemId,
+          quantity: drop.quantity,
+        });
+      }
+    } else if (tier === 'epic') {
+      if (rng() < 0.32) {
+        const tplId = pickArr(GACHA_EPIC_UNITS);
+        const traitId = rollInnateTrait(() => 0.62 + rng() * 0.38);
+        const follower = instantiateFollower(tplId, heroLevel, '天命聚宝阁招募', 'rare', traitId);
+        state.roster.push(follower);
+        registerCodexUnit(state, follower.templateId);
+        if (state.partyIds.length < MAX_PARTY_SIZE) {
+          state.partyIds.push(follower.uid);
+        }
+        rewards.push({
+          kind: 'unit',
+          rarity: 'epic',
+          label: follower.name,
+          subLabel: `四方名将 · ${getInnateTraitDef(traitId)?.name ?? '良才'}`,
+          templateId: tplId,
+          innateTraitId: traitId,
+        });
+      } else {
+        const drop = pickArr(GACHA_EPIC_ITEMS);
+        const def = getItemDef(drop.itemId);
+        state.inventory[drop.itemId] = (state.inventory[drop.itemId] ?? 0) + drop.quantity;
+        rewards.push({
+          kind: 'item',
+          rarity: 'epic',
+          label: def.name,
+          subLabel: drop.quantity > 1 ? `珍稀物资 ×${drop.quantity}` : '紫品精装/秘卷',
+          itemId: drop.itemId,
+          quantity: drop.quantity,
+        });
+      }
+    } else {
+      if (rng() < 0.22) {
+        const gold = 300 + Math.floor(rng() * 5) * 50;
+        state.gold += gold;
+        rewards.push({
+          kind: 'gold',
+          rarity: 'rare',
+          label: `${gold} 铜钱`,
+          subLabel: '聚宝钱袋',
+          gold,
+        });
+      } else {
+        const drop = pickArr(GACHA_RARE_DROPS);
+        const def = getItemDef(drop.itemId);
+        state.inventory[drop.itemId] = (state.inventory[drop.itemId] ?? 0) + drop.quantity;
+        rewards.push({
+          kind: 'item',
+          rarity: 'rare',
+          label: def.name,
+          subLabel: `×${drop.quantity}`,
+          itemId: drop.itemId,
+          quantity: drop.quantity,
+        });
+      }
+    }
+  }
+
+  state.gachaPity = pity;
+  state.updatedAt = Date.now();
+  const goldCount = rewards.filter((r) => r.rarity === 'legendary').length;
+  return {
+    state,
+    ok: true,
+    rewards,
+    message:
+      goldCount > 0
+        ? `★ 鸿运金光！本次抽中 ${goldCount} 件金色天命大奖！`
+        : `天命聚宝 ${count} 连抽完成，全部收获已入袋！`,
   };
 }

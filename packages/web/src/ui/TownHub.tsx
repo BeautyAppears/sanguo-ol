@@ -1,4 +1,5 @@
 import {
+  GACHA_UNLOCK_LEVEL,
   getRegionDef,
   hasCriticallyInjuredParty,
 } from '@sanguo/core';
@@ -14,10 +15,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useRef } from 'react';
+import { YuanbaoIcon } from '../components/YuanbaoIcon.js';
 import { useSoundMuted } from '../game/soundEngine.js';
 import { useGameStore } from '../stores/useGameStore.js';
 import { BondsCodexPage } from './BondsCodexPage.js';
 import { CharacterTrainPage } from './CharacterTrainPage.js';
+import { GachaPage } from './GachaPage.js';
 import { GmPanel } from './GmPanel.js';
 import { InventorySavePanel } from './InventorySavePanel.js';
 import { MarketPanel } from './MarketPanel.js';
@@ -39,6 +42,7 @@ export function TownHub() {
     openSubPage,
     closeSubPage,
     returnToTitle,
+    notify,
   } = useGameStore();
   const [soundMuted, toggleSoundMute] = useSoundMuted();
   const gmTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
@@ -100,7 +104,26 @@ export function TownHub() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <div className="inline-flex items-center gap-1 rounded-lg border border-[#c68b2c]/50 bg-[#232b3d] px-2 py-1 text-xs font-extrabold text-[#fde047] tabular-nums sm:text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                if ((hero?.level ?? 1) < GACHA_UNLOCK_LEVEL) {
+                  notify(`主角升至 Lv.${GACHA_UNLOCK_LEVEL} 开启天命抽奖！元宝也可用于战败原地复活与重洗特性。`, 'info');
+                  return;
+                }
+                openSubPage('gacha');
+              }}
+              title={
+                (hero?.level ?? 1) >= GACHA_UNLOCK_LEVEL
+                  ? '元宝（点击前往天命聚宝阁十连抽）'
+                  : `元宝（主角 Lv.${GACHA_UNLOCK_LEVEL} 解锁天命抽奖）`
+              }
+              className="inline-flex items-center gap-0.5 rounded-lg border border-amber-400/65 bg-gradient-to-r from-[#3a2016] to-[#4f2c14] px-1.5 py-1 text-xs font-extrabold text-[#fef08a] active:scale-95 tabular-nums sm:px-2 sm:text-sm"
+            >
+              <YuanbaoIcon className="h-4 w-4 shrink-0" />
+              {gameState.yuanbao ?? 0}
+            </button>
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#c68b2c]/50 bg-[#232b3d] px-1.5 py-1 text-xs font-extrabold text-[#fde047] tabular-nums sm:px-2 sm:text-sm">
               <Coins className="h-3.5 w-3.5 text-[#f59e0b]" />
               {gameState.gold}
             </div>
@@ -224,6 +247,7 @@ export function TownHub() {
       {townSubPage === 'bonds' && <BondsCodexPage onBack={closeSubPage} backLabel={backLabel} />}
       {townSubPage === 'save' && <SavePage onBack={closeSubPage} />}
       {townSubPage === 'gm' && <GmPanel onBack={closeSubPage} />}
+      {townSubPage === 'gacha' && <GachaPage onBack={closeSubPage} />}
     </div>
   );
 }

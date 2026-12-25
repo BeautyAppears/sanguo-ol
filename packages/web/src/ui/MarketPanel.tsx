@@ -1,4 +1,5 @@
 import {
+  GACHA_UNLOCK_LEVEL,
   getListingsWithAlerts,
   ITEMS,
   SKILLS,
@@ -73,7 +74,7 @@ function buildItemEffectHighlights(item: ItemDef): string[] {
 }
 
 export function MarketPanel() {
-  const { gameState, doRefreshMarket, doPurchaseListing, doExposeScam } = useGameStore();
+  const { gameState, doRefreshMarket, doPurchaseListing, doExposeScam, openSubPage } = useGameStore();
   const [activeFilter, setActiveFilter] = useState<MarketFilter>('all');
   // 点击商品卡片查看详细效果弹窗
   const [inspecting, setInspecting] = useState<{
@@ -160,14 +161,26 @@ export function MarketPanel() {
             <span className="min-w-0 truncate text-xs text-[#6e5c4a]">点击商品查看详情</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={doRefreshMarket}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2ae89] bg-[#efe5cf] px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          换一批
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {(gameState.roster.find((u) => u.isHero)?.level ?? 1) >= GACHA_UNLOCK_LEVEL && (
+            <button
+              type="button"
+              onClick={() => openSubPage('gacha')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#b8332a] px-2.5 py-1.5 text-xs font-extrabold text-[#fef08a] shadow-sm active:scale-95"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              天命抽奖
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={doRefreshMarket}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2ae89] bg-[#efe5cf] px-2.5 py-1.5 text-xs font-bold text-[#3d3227] active:scale-95"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            换一批
+          </button>
+        </div>
       </div>
 
       {/* 横向商品分类筛选栏 */}

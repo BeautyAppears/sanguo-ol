@@ -5,6 +5,7 @@ import {
   getStarStatMultiplier,
 } from '../data/bonds.js';
 import { computeReputationBonus } from '../data/encounters.js';
+import { ENHANCE_PCT_PER_LEVEL, getEquipAffixDef } from '../data/forge.js';
 import { ITEMS } from '../data/items.js';
 import { getQualityMeta } from '../data/quality.js';
 import { getUnitPassiveTalent, isPassiveTalentUnlocked } from '../data/talents.js';
@@ -47,14 +48,35 @@ const applyEquipmentPlugin: StatModifierPlugin = (stats, unit) => {
 
   for (const slot of ALL_EQUIP_SLOTS) {
     const eqId = eqMap[slot];
-    if (!eqId) continue;
-    const bonus = ITEMS[eqId]?.statBonus;
-    if (!bonus) continue;
-    stats.maxHp += bonus.maxHp ?? 0;
-    stats.maxMp += bonus.maxMp ?? 0;
-    stats.atk += bonus.atk ?? 0;
-    stats.def += bonus.def ?? 0;
-    stats.spd += bonus.spd ?? 0;
+    const enh = unit.slotEnhancements?.[slot];
+    const enhLevel = Math.max(0, Math.min(10, Math.floor(enh?.level ?? 0)));
+    const mul = 1 + enhLevel * ENHANCE_PCT_PER_LEVEL;
+
+    if (eqId) {
+      const bonus = ITEMS[eqId]?.statBonus;
+      if (bonus) {
+        stats.maxHp += Math.round((bonus.maxHp ?? 0) * mul);
+        stats.maxMp += Math.round((bonus.maxMp ?? 0) * mul);
+        stats.atk += Math.round((bonus.atk ?? 0) * mul);
+        stats.def += Math.round((bonus.def ?? 0) * mul);
+        stats.spd += Math.round((bonus.spd ?? 0) * mul);
+      }
+    }
+
+    // 槽位精炼词条（穿戴该槽位装备后激活，换更强装备自动永久继承）
+    if (eqId && enh?.affixId) {
+      const affix = getEquipAffixDef(enh.affixId);
+      if (affix?.flatBonus) {
+        stats.maxHp += affix.flatBonus.maxHp ?? 0;
+        stats.maxMp += affix.flatBonus.maxMp ?? 0;
+        stats.atk += affix.flatBonus.atk ?? 0;
+        stats.def += affix.flatBonus.def ?? 0;
+        stats.spd += affix.flatBonus.spd ?? 0;
+      }
+      if (affix?.pctBonus) {
+        applyPercentBonusToStats(stats, affix.pctBonus);
+      }
+    }
   }
 };
 

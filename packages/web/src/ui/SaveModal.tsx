@@ -35,6 +35,10 @@ export function SavePage({ onBack }: SavePageProps) {
   } = useGameStore();
 
   const [importJson, setImportJson] = useState('');
+  const showExplicitGm =
+    import.meta.env.DEV ||
+    (typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('gm') === '1');
 
   useEffect(() => {
     void refreshSlots();
@@ -220,25 +224,27 @@ export function SavePage({ onBack }: SavePageProps) {
           </button>
         </section>
 
-        {/* GM 开发者测试控制台直达入口 */}
-        <section className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/70 bg-amber-50/75 px-3.5 py-3 shadow-sm">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
-              <Wrench className="h-3.5 w-3.5 shrink-0 text-[#b8332a]" />
-              GM 测试控制台（也可连点主城顶部侠名 5 次直开）
+        {/* GM 开发者测试控制台入口：生产环境默认隐身，本地开发或带 ?gm=1 时展示（线上仍可连点顶栏侠名 5 次直开） */}
+        {showExplicitGm && (
+          <section className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/70 bg-amber-50/75 px-3.5 py-3 shadow-sm">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
+                <Wrench className="h-3.5 w-3.5 shrink-0 text-[#b8332a]" />
+                GM 测试控制台（也可连点主城顶部侠名 5 次直开）
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#6e5c4a]">
+                一键发放资源/神装/天命名将、跳九章终章、跳爬塔、测重伤与奇遇
+              </p>
             </div>
-            <p className="mt-0.5 text-[11px] text-[#6e5c4a]">
-              一键发放资源/神装/天命名将、跳九章终章、跳爬塔、测重伤与奇遇
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => openSubPage('gm')}
-            className="shrink-0 rounded-xl bg-[#1b1f2c] px-3 py-2 text-xs font-extrabold text-[#fde047] shadow active:scale-95"
-          >
-            打开 GM
-          </button>
-        </section>
+            <button
+              type="button"
+              onClick={() => openSubPage('gm')}
+              className="shrink-0 rounded-xl bg-[#1b1f2c] px-3 py-2 text-xs font-extrabold text-[#fde047] shadow active:scale-95"
+            >
+              打开 GM
+            </button>
+          </section>
+        )}
       </main>
 
       <footer className="shrink-0 border-t border-[#d8c8a8] bg-[#fcf8ee] px-3.5 py-3 shadow-lg">

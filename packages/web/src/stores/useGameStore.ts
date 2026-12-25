@@ -14,13 +14,17 @@ import {
   claimSideQuestReward,
   clearPendingStory,
   completePrologueOnly,
+  confirmSlotAffix,
+  confirmUnitInnateTrait,
   createBattle,
   createNewGameState,
   createTowerBattle,
   dismissFollower,
+  enhanceUnitEquipSlot,
   EQUIP_SLOTS,
   equipItemOnUnit,
   executeBattleCommand,
+  executeGachaPull,
   exportSaveJson,
   exposeScamMerchant,
   fuseDuplicateUnit,
@@ -38,7 +42,11 @@ import {
   refineUnitQuality,
   refreshMarket,
   restAtTavern,
+  reviveBattlePartyInPlace,
+  rollSlotAffixPreview,
+  rollUnitInnateTraitPreview,
   sellInventoryItem,
+  spendYuanbaoForBattleRevive,
   studySkillWithMaterial,
   swapPartySlots,
   switchCurrentRegion,
@@ -49,6 +57,7 @@ import {
   type BattleCommand,
   type BattleState,
   type EquipSlot,
+  type GachaRewardItem,
   type GameState,
   type HeroClassId,
   type PlayerReputation,
@@ -61,7 +70,7 @@ import { battleBus } from '../game/eventBus.js';
 
 export type MainScreen = 'title' | 'town' | 'battle';
 export type TownTab = 'home' | 'stages' | 'tavern' | 'market' | 'mentor' | 'bag';
-export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds' | 'gm';
+export type TownSubPage = 'none' | 'worldMap' | 'tower' | 'save' | 'train' | 'bonds' | 'gm' | 'gacha';
 export type BattleSpeed = 1 | 2 | 3 | 5;
 export type SaveHealthStatus = 'saved' | 'failed' | 'conflict';
 
@@ -87,6 +96,7 @@ export interface BattleSummaryModal {
   stageId: string;
   stageName: string;
   gold: number;
+  yuanbaoGained?: number;
   exp: number;
   items: Array<{ itemId: string; quantity: number }>;
   capturedUnits: Array<{
@@ -184,6 +194,13 @@ interface GameStore {
   doAutoEquipUnit: (uid: string) => void;
   doUnequipSlot: (uid: string, slot: EquipSlot) => void;
   doRefineQuality: (uid: string) => void;
+  doRollUnitTraitPreview: (uid: string, payBy: 'pill' | 'yuanbao') => string | null;
+  doConfirmUnitTrait: (uid: string, traitId: string) => void;
+  doEnhanceEquipSlot: (uid: string, slot: EquipSlot) => void;
+  doRollSlotAffixPreview: (uid: string, slot: EquipSlot, payBy: 'stone' | 'yuanbao') => string | null;
+  doConfirmSlotAffix: (uid: string, slot: EquipSlot, affixId: string) => void;
+  doGachaPull: (count: 1 | 10) => GachaRewardItem[] | null;
+  doReviveInBattleWithYuanbao: () => void;
   doLearnSkillBook: (uid: string, itemId: string, replaceSkillId?: string) => void;
   doStudySkill: (uid: string, skillId: string, materialItemId: string) => void;
   doBreakthroughSkill: (uid: string, skillId: string) => void;
@@ -391,6 +408,7 @@ export const useGameStore = create<GameStore>((set, get) => {
             stageId: nextBattle.stageId,
             stageName: nextBattle.stageName,
             gold: nextRun ? nextRun.gold : towerRes.gold,
+            yuanbaoGained: towerRes.yuanbaoGained || undefined,
             exp: nextRun ? nextRun.exp : towerRes.exp,
             items: nextRun ? nextRun.items : towerRes.milestoneItems,
             capturedUnits: [],
@@ -420,6 +438,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           stageId: nextBattle.stageId,
           stageName: nextBattle.stageName,
           gold: nextBattle.reward.gold,
+          yuanbaoGained: settled.yuanbaoGained || undefined,
           exp: nextBattle.reward.exp,
           items: nextBattle.reward.items,
           capturedUnits: settled.capturedWithTraits,
@@ -912,6 +931,117 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (persistAutoSave(res.state)) {
         get().notify(res.message, res.upgraded ? 'success' : 'info');
       }
+    },
+
+    doRollUnitTraitPreview: (uid, payBy) => {
+      const gs = get().gameState;
+      if (!gs) return null;
+      const res = rollUnitInnateTraitPreview(gs, uid, payBy);
+      if (!res.ok || !res.candidateTraitId) {
+        get().notify(res.message, 'warn');
+        return null;
+      }
+      set({ gameState: res.state });
+      persistAutoSave(res.state);
+      get().notify(res.message, 'info');
+      return res.candidateTraitId;
+    },
+
+    doConfirmUnitTrait: (uid, traitId) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = confirmUnitInnateTrait(gs, uid, traitId);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'success');
+      }
+    },
+
+    doEnhanceEquipSlot: (uid, slot) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = enhanceUnitEquipSlot(gs, uid, slot);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'success');
+      }
+    },
+
+    doRollSlotAffixPreview: (uid, slot, payBy) => {
+      const gs = get().gameState;
+      if (!gs) return null;
+      const res = rollSlotAffixPreview(gs, uid, slot, payBy);
+      if (!res.ok || !res.candidateAffixId) {
+        get().notify(res.message, 'warn');
+        return null;
+      }
+      set({ gameState: res.state });
+      persistAutoSave(res.state);
+      get().notify(res.message, 'info');
+      return res.candidateAffixId;
+    },
+
+    doConfirmSlotAffix: (uid, slot, affixId) => {
+      const gs = get().gameState;
+      if (!gs) return;
+      const res = confirmSlotAffix(gs, uid, slot, affixId);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return;
+      }
+      set({ gameState: res.state });
+      if (persistAutoSave(res.state)) {
+        get().notify(res.message, 'success');
+      }
+    },
+
+    doGachaPull: (count) => {
+      const gs = get().gameState;
+      if (!gs) return null;
+      const res = executeGachaPull(gs, count);
+      if (!res.ok) {
+        get().notify(res.message, 'warn');
+        return null;
+      }
+      set({ gameState: res.state });
+      persistAutoSave(res.state);
+      get().notify(res.message, 'success');
+      return res.rewards;
+    },
+
+    doReviveInBattleWithYuanbao: () => {
+      const { gameState, battle } = get();
+      if (!gameState || !battle) return;
+      const pay = spendYuanbaoForBattleRevive(gameState, battle.reviveCount ?? 0);
+      if (!pay.ok) {
+        get().notify(pay.message, 'warn');
+        return;
+      }
+      clearPendingBattleTimers();
+      const { state: revivedBattle } = reviveBattlePartyInPlace(battle);
+      // 同时帮大世界队伍解除刚写入的重伤 1 血，避免中途撤退误判重伤
+      const healedTownState = restAtTavern(pay.state);
+      const nextTarget = pickDefaultEnemyTarget(revivedBattle);
+      set({
+        gameState: healedTownState,
+        battle: revivedBattle,
+        battleSummary: null,
+        isAnimating: false,
+        selectedTargetId: nextTarget,
+      });
+      persistAutoSave(healedTownState);
+      battleBus.emit('battle:sync', revivedBattle);
+      battleBus.emit('battle:selectTarget', nextTarget);
+      get().notify(pay.message, 'success');
+      scheduleTurnIfSynced(revivedBattle);
     },
 
     doLearnSkillBook: (uid, itemId, replaceSkillId) => {

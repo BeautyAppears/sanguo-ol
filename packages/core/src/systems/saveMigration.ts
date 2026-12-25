@@ -1,6 +1,7 @@
 import { CODEX_UNIT_IDS, MAX_UNIT_STAR } from '../data/bonds.js';
 import { HERO_CLASSES } from '../data/classes.js';
 import { getEncounterDef } from '../data/encounters.js';
+import { getEquipAffixDef, MAX_SLOT_ENHANCE_LEVEL } from '../data/forge.js';
 import { ITEMS } from '../data/items.js';
 import { generateMarketListings } from '../data/market.js';
 import { SKILLS } from '../data/skills.js';
@@ -84,6 +85,23 @@ export function normalizeRosterUnit(raw: RosterUnit, topLevelClassId?: unknown):
   }
   if (unit.innateTraitId && !getInnateTraitDef(unit.innateTraitId)) {
     unit.innateTraitId = undefined;
+  }
+  if (unit.slotEnhancements && typeof unit.slotEnhancements === 'object') {
+    const cleanEnh: NonNullable<RosterUnit['slotEnhancements']> = {};
+    for (const slot of VALID_SLOTS) {
+      const rec = unit.slotEnhancements[slot];
+      if (!rec || typeof rec !== 'object') continue;
+      const level =
+        typeof rec.level === 'number' && Number.isFinite(rec.level)
+          ? Math.max(0, Math.min(MAX_SLOT_ENHANCE_LEVEL, Math.floor(rec.level)))
+          : 0;
+      const affixId =
+        typeof rec.affixId === 'string' && getEquipAffixDef(rec.affixId) ? rec.affixId : undefined;
+      if (level > 0 || affixId) {
+        cleanEnh[slot] = { level, affixId };
+      }
+    }
+    unit.slotEnhancements = cleanEnh;
   }
   return unit;
 }
@@ -280,6 +298,14 @@ export function migrateSaveState(parsed: Partial<GameState>): GameState {
     createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : now,
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now,
     gold: typeof parsed.gold === 'number' ? parsed.gold : 0,
+    yuanbao:
+      typeof parsed.yuanbao === 'number' && Number.isFinite(parsed.yuanbao) && parsed.yuanbao >= 0
+        ? Math.floor(parsed.yuanbao)
+        : 200,
+    gachaPity:
+      typeof parsed.gachaPity === 'number' && Number.isFinite(parsed.gachaPity) && parsed.gachaPity >= 0
+        ? Math.floor(parsed.gachaPity)
+        : 0,
     inventory: parsed.inventory && typeof parsed.inventory === 'object' ? { ...parsed.inventory } : {},
     currentRegionId: parsed.currentRegionId ?? 'heifeng',
     clearedStageIds: clearedIds,

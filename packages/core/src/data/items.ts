@@ -19,6 +19,16 @@ export const ITEMS: Record<string, ItemDef> = {
     healHp: 110,
     description: '行军常备良药，恢复单名友军 110 点生命。',
   },
+  qing_xin_dan: {
+    id: 'qing_xin_dan',
+    name: '清心解毒丹',
+    category: 'consumable',
+    quality: 'fine',
+    price: 35,
+    healMp: 25,
+    cleanseDebuffs: true,
+    description: '平价解控良药，瞬间清除单名友军全部负面异常（眩晕/画地成牢/沉默/灼烧/破防）并回气 25 点。',
+  },
   da_huan_dan: {
     id: 'da_huan_dan',
     name: '大还丹',
@@ -99,6 +109,15 @@ export const ITEMS: Record<string, ItemDef> = {
     price: 55,
     description:
       '记载前人招式心得的古籍残页。在【驿馆】可为任意技能直接灌注 25 点熟练度，也是技能突破「精通/大成/化境」的必需材料！',
+  },
+  xuan_tie_shi: {
+    id: 'xuan_tie_shi',
+    name: '玄铁精石',
+    category: 'material',
+    quality: 'fine',
+    price: 45,
+    description:
+      '千锻精炼所需的矿石精华，用于在角色装备槽强化 +4~+10 及重洗极品精炼词条（换装备永久继承）。',
   },
 
   // === 招降灵符 ===

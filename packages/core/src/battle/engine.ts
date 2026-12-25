@@ -827,7 +827,13 @@ function performSkill(
   }
 }
 
-const CLEANSEABLE_DEBUFFS: ReadonlySet<StatusType> = new Set(['burn', 'defenseDown', 'silence']);
+const CLEANSEABLE_DEBUFFS: ReadonlySet<StatusType> = new Set([
+  'burn',
+  'defenseDown',
+  'silence',
+  'stun',
+  'imprison',
+]);
 
 /** 计算丹药对单个友方目标的理论与实际回复量（兼容固定保底 + 最大生命/真气百分比 + 净化负面状态） */
 export function getBattleItemEffect(
@@ -862,7 +868,13 @@ export function getBattleItemEffect(
     target.statuses.some((s) => CLEANSEABLE_DEBUFFS.has(s.type) && s.remainingTurns > 0);
 
   if (!healHp && !healMp && !hasDebuff) {
-    return unavailable(item.healMp || item.healMpPercent ? '生命和真气已满' : '生命已满');
+    return unavailable(
+      item.cleanseDebuffs && !item.healHp && !item.healHpPercent
+        ? '无异常且真气已满'
+        : item.healMp || item.healMpPercent
+          ? '生命和真气已满'
+          : '生命已满',
+    );
   }
   return hasDebuff ? { healHp, healMp, cleansed: true } : { healHp, healMp };
 }
@@ -1323,4 +1335,49 @@ export function chooseAutoBattleCommand(state: BattleState, actorId: string): Ba
     skillId: 'basic_attack',
     targetId: focusTarget.uid,
   };
+}
+
+/**
+ * 战败后使用元宝原地满血复活再战：
+ * 保留全部敌方当前残血与异常状态，我方全体满血满气清除负面异常，并立即将本轮首动权交还我方首位英雄。
+ */
+export function reviveBattlePartyInPlace(prevState: BattleState): {
+  state: BattleState;
+  events: BattleEvent[];
+} {
+  const state = cloneBattleState(prevState);
+  const events: BattleEvent[] = [];
+
+  for (const unit of state.units) {
+    if (unit.side !== 'ally') continue;
+    unit.alive = true;
+    unit.hp = unit.maxHp;
+    unit.mp = unit.maxMp;
+    unit.statuses = unit.statuses.filter((s) => !CLEANSEABLE_DEBUFFS.has(s.type));
+    events.push({ type: 'heal', actorId: unit.uid, targetId: unit.uid, amount: unit.maxHp });
+  }
+
+  state.reviveCount = (state.reviveCount ?? 0) + 1;
+  state.round += 1;
+  // 我方复活反打：重新按速度排序且让我方最快单位率先出手
+  const allies = state.units.filter((u) => u.side === 'ally' && u.alive).sort((a, b) => b.spd - a.spd);
+  const enemies = state.units
+    .filter((u) => u.side === 'enemy' && u.alive)
+    .sort((a, b) => b.spd - a.spd);
+  state.turnOrder = [...allies, ...enemies].map((u) => u.uid);
+  state.turnCursor = 1;
+  state.activeUnitId = allies[0]?.uid ?? null;
+  state.phase = state.activeUnitId ? 'player_input' : 'defeat';
+
+  events.push({ type: 'round_start', round: state.round });
+  addLog(state, events, '✦ 天命回春！消耗元宝全队原地满血满气复活，乘胜反击！');
+  if (allies[0]) {
+    events.push({
+      type: 'turn_start',
+      actorId: allies[0].uid,
+      actorName: allies[0].name,
+      side: 'ally',
+    });
+  }
+  return { state, events };
 }

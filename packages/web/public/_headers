@@ -1,0 +1,6 @@
+# Cloudflare Pages 静态缓存策略：HTML 始终获取最新入口，带哈希构建产物与立绘图片长效缓存
+/index.html
+  Cache-Control: no-cache
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

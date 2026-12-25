@@ -1,7 +1,9 @@
 import {
+  AFFIX_UNLOCK_ENHANCE_LEVEL,
   computeUnitStatsInGame,
   EQUIP_SLOTS,
   getEffectiveSkillDef,
+  getEquipAffixDef,
   getInnateTraitDef,
   getInnateTraitRarityRank,
   getLockedSignatureSkills,
@@ -9,12 +11,14 @@ import {
   getMaxActiveSkillSlots,
   getQualityMeta,
   getSkillMasteryMeta,
+  getSlotEnhanceCost,
   getStarStatMultiplier,
   getUnitPassiveTalent,
   getUnitSkillMastery,
   isEquipmentItem,
   isPassiveTalentUnlocked,
   ITEMS,
+  MAX_SLOT_ENHANCE_LEVEL,
   MAX_UNIT_STAR,
   SKILLS,
   type EquipSlot,
@@ -26,7 +30,9 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Hammer,
   Lock,
+  RefreshCw,
   Shield,
   Sparkles,
   Star,
@@ -40,6 +46,7 @@ import {
   QUALITY_STYLE,
   QualityBadge,
 } from '../components/FactionBadge.js';
+import { YuanbaoIcon } from '../components/YuanbaoIcon.js';
 import { scoreEquipmentItem, useGameStore } from '../stores/useGameStore.js';
 
 type TrainTab = 'equip' | 'refine' | 'star' | 'skills';
@@ -98,6 +105,11 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
     doAutoEquipUnit,
     doUnequipSlot,
     doRefineQuality,
+    doRollUnitTraitPreview,
+    doConfirmUnitTrait,
+    doEnhanceEquipSlot,
+    doRollSlotAffixPreview,
+    doConfirmSlotAffix,
     doFuseDuplicateUnit,
     doLearnSkillBook,
     doStudySkill,
@@ -107,9 +119,15 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
   const [trainTab, setTrainTab] = useState<TrainTab>('equip');
   const [activeSlot, setActiveSlot] = useState<EquipSlot | 'all'>('weapon');
   const [pendingBookId, setPendingBookId] = useState<string | null>(null);
+  const [pendingTraitId, setPendingTraitId] = useState<string | null>(null);
+  const [pendingAffix, setPendingAffix] = useState<{ slot: EquipSlot; affixId: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     setPendingBookId(null);
+    setPendingTraitId(null);
+    setPendingAffix(null);
   }, [trainUnitUid]);
 
   if (!gameState) return null;
@@ -135,6 +153,8 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
   const nextQualityMeta = qualityMeta.next ? getQualityMeta(qualityMeta.next) : null;
   const ownedPills = gameState.inventory.xi_sui_dan ?? 0;
   const ownedPages = gameState.inventory.wu_xue_can_ye ?? 0;
+  const ownedStones = gameState.inventory.xuan_tie_shi ?? 0;
+  const ownedYuanbao = gameState.yuanbao ?? 0;
   const lockedSkills = getLockedSignatureSkills(unit);
   const star = unit.star ?? 0;
   const starMul = getStarStatMultiplier(star);
@@ -304,6 +324,9 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                 const eqItem = eqId ? ITEMS[eqId] : null;
                 const eqStyle = eqItem ? QUALITY_STYLE[eqItem.quality ?? 'common'] : null;
                 const selected = activeSlot === slot;
+                const slotEnh = unit.slotEnhancements?.[slot];
+                const enhLv = slotEnh?.level ?? 0;
+                const slotAffix = getEquipAffixDef(slotEnh?.affixId);
                 const slotHasUpgrade = equippableItems.some(
                   ({ item }) =>
                     item.equipSlot === slot &&
@@ -333,6 +356,11 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                     <div className="flex items-center justify-between gap-1">
                       <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#5c4f41]">
                         {label}
+                        {enhLv > 0 && (
+                          <span className="rounded bg-[#b8332a] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white tabular-nums">
+                            +{enhLv}
+                          </span>
+                        )}
                         {slotHasUpgrade && (
                           <span className="rounded bg-emerald-600 px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
                             可换强
@@ -368,13 +396,136 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
                     ) : (
                       <div className="mt-1 text-[11px] text-[#9b8a74]">未穿戴</div>
                     )}
+                    {slotAffix && (
+                      <div className="mt-1 flex items-center gap-1">
+                        <span
+                          className={`rounded px-1 py-0.5 text-[9px] font-extrabold leading-none ${
+                            slotAffix.rarity === 'legendary'
+                              ? 'bg-amber-400 text-slate-950'
+                              : slotAffix.rarity === 'epic'
+                                ? 'bg-purple-600 text-white'
+                                : 'bg-sky-600 text-white'
+                          }`}
+                        >
+                          {slotAffix.name}
+                        </span>
+                        <span className="truncate text-[9px] font-semibold text-[#7a542e]">
+                          {slotAffix.summary}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            {/* 右列：可穿戴装备独立滚动列表（附带相对身上已穿装备的红绿差值对比） */}
+            {/* 右列：选中槽位精炼强化条 + 可穿戴装备独立滚动列表 */}
             <div className="col-span-7 flex min-h-0 flex-col rounded-2xl border border-[#d8c8a8] bg-[#fcf8ee] p-2.5 shadow-inner">
+              {activeSlot !== 'all' && (() => {
+                const slotMeta = EQUIP_SLOTS.find((s) => s.slot === activeSlot);
+                const curEnh = unit.slotEnhancements?.[activeSlot];
+                const enhLv = curEnh?.level ?? 0;
+                const enhCost = getSlotEnhanceCost(enhLv);
+                const curAffix = getEquipAffixDef(curEnh?.affixId);
+                const previewAffix =
+                  pendingAffix && pendingAffix.slot === activeSlot
+                    ? getEquipAffixDef(pendingAffix.affixId)
+                    : null;
+
+                return (
+                  <div className="mb-2 shrink-0 space-y-1.5 rounded-xl border border-[#d6b885] bg-[#fffaf0] p-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1 font-extrabold text-[#5c3d15] tabular-nums">
+                        <Hammer className="h-3.5 w-3.5 text-[#b8332a]" />
+                        {slotMeta?.label}强化 +{enhLv}/{MAX_SLOT_ENHANCE_LEVEL}
+                        {enhLv > 0 && (
+                          <span className="text-[#2a6f4e]">(装备+{enhLv * 12}%)</span>
+                        )}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7a542e] tabular-nums">
+                        玄铁精石 ×{ownedStones}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={enhLv >= MAX_SLOT_ENHANCE_LEVEL}
+                        onClick={() => doEnhanceEquipSlot(unit.uid, activeSlot)}
+                        className="flex-1 rounded-lg bg-[#b8332a] px-2 py-1 text-[11px] font-extrabold text-white active:scale-95 disabled:bg-[#c8beae] disabled:text-[#6d6256] tabular-nums"
+                      >
+                        {enhLv >= MAX_SLOT_ENHANCE_LEVEL
+                          ? '已强化满级'
+                          : `强化+${enhLv + 1} (${enhCost.gold}铜${enhCost.stones > 0 ? `+${enhCost.stones}石` : ''})`}
+                      </button>
+
+                      {enhLv >= AFFIX_UNLOCK_ENHANCE_LEVEL ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextId = doRollSlotAffixPreview(unit.uid, activeSlot, 'stone');
+                              if (nextId) setPendingAffix({ slot: activeSlot, affixId: nextId });
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-lg border border-[#c68b2c] bg-[#fdf4df] px-2 py-1 text-[11px] font-extrabold text-[#6e3b12] active:scale-95"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            洗词条(2石)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextId = doRollSlotAffixPreview(unit.uid, activeSlot, 'yuanbao');
+                              if (nextId) setPendingAffix({ slot: activeSlot, affixId: nextId });
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-lg border border-amber-400 bg-amber-50 px-2 py-1 text-[11px] font-extrabold text-amber-950 active:scale-95"
+                          >
+                            <YuanbaoIcon className="h-3.5 w-3.5" />
+                            15元宝
+                          </button>
+                        </>
+                      ) : (
+                        <span className="self-center text-[10px] font-semibold text-[#8a7965]">
+                          +{AFFIX_UNLOCK_ENHANCE_LEVEL}觉醒词条
+                        </span>
+                      )}
+                    </div>
+
+                    {previewAffix && (
+                      <div className="space-y-1.5 rounded-lg border border-amber-400 bg-amber-50/90 p-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                          <span className="font-bold text-[#5c3d15]">
+                            原：{curAffix ? `【${curAffix.name}】${curAffix.summary}` : '无'}
+                          </span>
+                          <span className="font-extrabold text-[#b8332a]">
+                            新：【{previewAffix.name}】{previewAffix.summary}
+                          </span>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              doConfirmSlotAffix(unit.uid, activeSlot, previewAffix.id);
+                              setPendingAffix(null);
+                            }}
+                            className="flex-1 rounded-md bg-[#2a6f4e] py-1 text-[11px] font-extrabold text-white active:scale-95"
+                          >
+                            确认替换新词条
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingAffix(null)}
+                            className="rounded-md border border-[#cbb794] bg-white px-2.5 py-1 text-[11px] font-bold text-[#5c4f41]"
+                          >
+                            保留原词条
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="mb-2 flex shrink-0 items-center justify-between gap-1 border-b border-[#e5d8bd] pb-1.5">
                 <span className="truncate text-xs font-extrabold text-[#5c3d15]">
                   {activeSlot === 'all'
@@ -580,6 +731,95 @@ export function CharacterTrainPage({ onBack, backLabel = '返回驿馆' }: Chara
               ) : (
                 <div className="rounded-xl bg-amber-50 p-4 text-center text-sm font-bold text-amber-900">
                   ★ 【{unit.name}】已登临绝世【神品】，攻防血气 162%（速度平衡增幅）+ 无双被动 + 4 主动绝技槽全面觉醒！
+                </div>
+              )}
+            </div>
+
+            {/* 易筋洗髓 · 重洗先天特性（对比替换或保留，轻松追金色【天命奇才】/【百战无双】） */}
+            <div className="space-y-3 rounded-2xl border border-[#e0d2b6] bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-amber-600" />
+                  <span className="text-sm font-extrabold text-[#1e1915]">
+                    易筋洗髓 · 重洗先天特性
+                  </span>
+                </div>
+                <span className="text-xs font-bold text-[#6e5c4a] tabular-nums">
+                  洗髓丹 {ownedPills} · 元宝 {ownedYuanbao}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e5d8bd] bg-[#fcf8ee] px-3 py-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#5c4f41]">当前先天特性：</span>
+                  {unit.innateTraitId ? (
+                    <InnateTraitBadge traitId={unit.innateTraitId} />
+                  ) : (
+                    <span className="font-semibold text-[#8a7965]">暂无特性</span>
+                  )}
+                </div>
+                <span className="font-bold text-[#2a6f4e]">
+                  {getInnateTraitDef(unit.innateTraitId)?.summary ?? '重洗必出一条永久特性'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={ownedPills < 1}
+                  onClick={() => {
+                    const nextTrait = doRollUnitTraitPreview(unit.uid, 'pill');
+                    if (nextTrait) setPendingTraitId(nextTrait);
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#2a6f4e] py-2.5 text-xs font-extrabold text-white shadow active:scale-[0.98] disabled:bg-[#c8beae] disabled:text-[#6d6256]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  洗髓丹 ×1 重洗
+                </button>
+                <button
+                  type="button"
+                  disabled={ownedYuanbao < 20}
+                  onClick={() => {
+                    const nextTrait = doRollUnitTraitPreview(unit.uid, 'yuanbao');
+                    if (nextTrait) setPendingTraitId(nextTrait);
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-[#b8332a] to-[#c68b2c] py-2.5 text-xs font-extrabold text-white shadow active:scale-[0.98] disabled:bg-[#c8beae] disabled:from-[#c8beae] disabled:to-[#c8beae] disabled:text-[#6d6256]"
+                >
+                  <YuanbaoIcon className="h-4 w-4" />
+                  20 元宝重洗
+                </button>
+              </div>
+
+              {pendingTraitId && getInnateTraitDef(pendingTraitId) && (
+                <div className="space-y-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-extrabold text-[#6e3b12]">洗出新特性：</span>
+                      <InnateTraitBadge traitId={pendingTraitId} />
+                    </div>
+                    <span className="font-extrabold text-[#b8332a]">
+                      {getInnateTraitDef(pendingTraitId)?.summary}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        doConfirmUnitTrait(unit.uid, pendingTraitId);
+                        setPendingTraitId(null);
+                      }}
+                      className="flex-1 rounded-lg bg-[#b8332a] py-2 text-xs font-extrabold text-white shadow active:scale-95"
+                    >
+                      确认替换新特性
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingTraitId(null)}
+                      className="rounded-lg border border-[#c2ae89] bg-white px-4 py-2 text-xs font-bold text-[#3d3227]"
+                    >
+                      保留原有
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

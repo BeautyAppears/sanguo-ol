@@ -2,6 +2,8 @@ import {
   ALL_STAGES,
   computeActivePartyBonds,
   computeCodexBonus,
+  GACHA_SINGLE_COST,
+  GACHA_UNLOCK_LEVEL,
   getQuestProgress,
   getRegionDef,
   getUnlockedMentorLetters,
@@ -12,6 +14,7 @@ import {
 import {
   Backpack,
   Compass,
+  Gift,
   Home,
   Link2,
   Mail,
@@ -221,6 +224,9 @@ export function TownHomeScene() {
 
   const imgSrc = bgFallback ? '/assets/cg/cg_prologue_dawn.webp' : '/assets/town_home.webp';
 
+  const heroLevel = gameState.roster.find((u) => u.isHero)?.level ?? 1;
+  const gachaUnlocked = heroLevel >= GACHA_UNLOCK_LEVEL;
+
   return (
     <div
       ref={containerRef}
@@ -242,18 +248,34 @@ export function TownHomeScene() {
           className="pointer-events-none block h-full w-full object-cover"
         />
 
-        {/* 顶部云霞留白处的当前章回轻卷轴 */}
-        <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex justify-center">
+        {/* 顶部云霞留白处的当前章回轻卷轴 + Lv.5 解锁后右侧【天命抽奖】悬浮活动标 */}
+        <div
+          className={`pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center gap-2 ${
+            gachaUnlocked ? 'justify-between' : 'justify-center'
+          }`}
+        >
           <button
             type="button"
             onClick={() => openSubPage('worldMap')}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[#f4d58d]/65 bg-[#141a26]/82 px-3 py-1 text-[11px] font-bold text-[#fde68a] shadow-lg backdrop-blur-md active:scale-95"
+            className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full border border-[#f4d58d]/65 bg-[#141a26]/82 px-2.5 py-1 text-[11px] font-bold text-[#fde68a] shadow-lg backdrop-blur-md active:scale-95"
           >
             <Sparkles className="h-3 w-3 shrink-0 text-[#f59e0b]" />
-            <span>{currentRegion.subtitle}</span>
-            <span className="text-white/35">|</span>
-            <span className="font-title text-xs text-white">{currentRegion.name}</span>
+            <span className="truncate">{currentRegion.subtitle}</span>
           </button>
+
+          {gachaUnlocked && (
+            <button
+              type="button"
+              onClick={() => openSubPage('gacha')}
+              className="pointer-events-auto relative inline-flex shrink-0 items-center gap-1 rounded-full border-2 border-[#fde047] bg-gradient-to-r from-[#8c231c] to-[#b8332a] px-2.5 py-1 text-[11px] font-extrabold text-[#fff8e7] shadow-lg active:scale-95"
+            >
+              <Gift className="h-3.5 w-3.5 text-[#fde047]" />
+              <span>天命抽奖</span>
+              {(gameState.yuanbao ?? 0) >= GACHA_SINGLE_COST && (
+                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-white bg-amber-400" />
+              )}
+            </button>
+          )}
         </div>
 
         {/* 八大古风建筑地标木牌（一屏全览、随点随进） */}
