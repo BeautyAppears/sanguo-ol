@@ -16,7 +16,7 @@
 ## 实机演示
 
 <div align="center">
-  <img src="./docs/media/demo.webp" alt="故梦三国实机演示" width="280" />
+  <img src="./docs/media/demo.gif" alt="故梦三国实机演示" width="260" />
   <br />
   <sub>主城游览 → 九州舆图 → 4v4 策略激战实录（<a href="./docs/media/demo.webm">查看 6.5s 高清 WebM 视频</a>）</sub>
 </div>
