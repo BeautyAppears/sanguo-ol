@@ -34,7 +34,7 @@ import { ChibiAvatar } from '../components/ChibiAvatar.js';
 import { FactionBadge, QUALITY_STYLE, QualityBadge } from '../components/FactionBadge.js';
 import { useGameStore } from '../stores/useGameStore.js';
 
-type TrainTab = 'equip' | 'refine' | 'skills';
+type TrainTab = 'equip' | 'refine' | 'star' | 'skills';
 
 const STAT_LABEL: Record<string, string> = {
   maxHp: '生',
@@ -181,12 +181,23 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+          <div className="mt-2.5 grid grid-cols-4 gap-1">
             {(
               [
-                { id: 'equip', label: '五槽装备', icon: Shield },
-                { id: 'refine', label: `洗髓/升星 (${ownedPills})`, icon: Sparkles },
-                { id: 'skills', label: `绝技 (${ownedPages}页)`, icon: BookOpen },
+                { id: 'equip', label: '装备', icon: Shield, badge: false },
+                { id: 'refine', label: `洗髓(${ownedPills})`, icon: Sparkles, badge: false },
+                {
+                  id: 'star',
+                  label:
+                    duplicateFodders.length > 0 && star < MAX_UNIT_STAR
+                      ? `升星(${duplicateFodders.length})`
+                      : star > 0
+                        ? `升星★${star}`
+                        : '升星',
+                  icon: Star,
+                  badge: duplicateFodders.length > 0 && star < MAX_UNIT_STAR,
+                },
+                { id: 'skills', label: `绝技(${ownedPages})`, icon: BookOpen, badge: false },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -199,12 +210,15 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                     setTrainTab(t.id);
                     setPendingBookId(null);
                   }}
-                  className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-bold transition tabular-nums sm:text-xs ${
+                  className={`relative inline-flex items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-2 text-[11px] font-bold transition tabular-nums sm:gap-1 sm:text-xs ${
                     active ? 'bg-[#b8332a] text-white shadow' : 'bg-[#322a24] text-[#d6cbb7]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.label}</span>
+                  {t.badge && !active && (
+                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-400" />
+                  )}
                 </button>
               );
             })}
@@ -460,10 +474,32 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                 </div>
               )}
             </div>
+          </div>
+        )}
 
-            {/* 同名合魄 · 升星突破（让重复招降的名将越合越强，最高 ★5） */}
-            {!unit.isHero && (
-              <div className="space-y-2.5 rounded-2xl border border-[#e0d2b6] bg-white p-4 shadow-sm">
+        {/* === 页签 C：同名合魄 · 升星突破（独立单页直达，免滚动） === */}
+        {trainTab === 'star' && (
+          <div className="flex-1 space-y-3 overflow-y-auto">
+            {unit.isHero ? (
+              <div className="space-y-2 rounded-2xl border border-[#e0d2b6] bg-white p-4 text-center shadow-sm">
+                <div className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                  <Star className="h-5 w-5 fill-amber-400 text-amber-500" />
+                </div>
+                <h3 className="font-title text-base text-[#1e1915]">主将无须同名合魄</h3>
+                <p className="text-xs leading-relaxed text-[#5c4f41]">
+                  主将【{unit.name}】为乱世唯一之身，可通过<strong>【洗髓】</strong>提升品质觉醒无双被动与神品 4 绝技槽；招降获得的随从名将可在当前【升星】页消耗同名随从最高升至 <strong>★{MAX_UNIT_STAR}</strong>！
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTrainTab('refine')}
+                  className="mt-1 inline-flex items-center gap-1 rounded-xl bg-[#b8332a] px-4 py-2 text-xs font-extrabold text-white active:scale-95"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  前往洗髓升品
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-[#e0d2b6] bg-white p-4 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
@@ -472,12 +508,38 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                     </span>
                   </div>
                   <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-900 tabular-nums">
-                    当前星级增幅：生攻防 +{Math.round((starMul.main - 1) * 100)}% · 速 +
+                    生/气/攻/防 +{Math.round((starMul.main - 1) * 100)}% · 速 +
                     {Math.round((starMul.spd - 1) * 100)}%
                   </span>
                 </div>
+
+                {/* 5 颗星级可视化进度条 */}
+                <div className="grid grid-cols-5 gap-1.5 text-center text-[11px] font-bold tabular-nums">
+                  {[1, 2, 3, 4, 5].map((lv) => {
+                    const reached = star >= lv;
+                    return (
+                      <div
+                        key={lv}
+                        className={`rounded-xl border py-1.5 ${
+                          reached
+                            ? 'border-amber-400 bg-amber-50 text-amber-900'
+                            : 'border-[#e5d8bd] bg-[#faf5e8] text-[#8a7965]'
+                        }`}
+                      >
+                        <div className="inline-flex items-center justify-center gap-0.5">
+                          <Star
+                            className={`h-3 w-3 ${reached ? 'fill-amber-400 text-amber-500' : 'text-[#cbb794]'}`}
+                          />
+                          ★{lv}
+                        </div>
+                        <div className="text-[10px]">+{lv * 6}%全属性</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
                 <p className="text-xs text-[#5c4f41]">
-                  消耗驿馆寄存中的同名随从为其升星（每星永久 +6% 生/气/攻/防、+2% 速度，素材装备自动退回背包）。
+                  消耗驿馆寄存中的同名随从为其升星（每星永久 +6% 生/气/攻/防、+2% 速度，素材穿戴的装备自动退回背包）。
                 </p>
 
                 {star >= MAX_UNIT_STAR ? (
@@ -485,8 +547,8 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                     ★ 【{unit.name}】已达满星 ★{MAX_UNIT_STAR}，多余同名随从可在【驿馆】直接遣散换取洗髓丹与残页！
                   </div>
                 ) : duplicateFodders.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#d8c8a8] bg-[#fcf8ee] p-3 text-center text-xs text-[#7a6855]">
-                    暂无寄存中的同名【{unit.name}】，战斗中招降同名随从并寄存于驿馆即可在此合魄升星！
+                  <div className="rounded-xl border border-dashed border-[#d8c8a8] bg-[#fcf8ee] p-3.5 text-center text-xs text-[#7a6855]">
+                    暂无寄存中的同名【{unit.name}】，战斗中招降同名随从并寄存于驿馆即可在此一键合魄升星！
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -496,7 +558,7 @@ export function CharacterTrainPage({ onBack }: CharacterTrainPageProps) {
                         className="flex items-center justify-between gap-2 rounded-xl border border-[#e5d8bd] bg-[#fffaf0] px-3 py-2"
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <ChibiAvatar appearance={fodder.appearance} size={30} />
+                          <ChibiAvatar appearance={fodder.appearance} size={32} />
                           <div className="min-w-0 text-xs">
                             <div className="truncate font-bold text-[#1e1915]">
                               {fodder.name} Lv.{fodder.level}
