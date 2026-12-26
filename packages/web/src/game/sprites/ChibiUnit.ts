@@ -1,6 +1,6 @@
 import type { BattleUnit } from '@sanguo/core';
 import Phaser from 'phaser';
-import { shouldFlipChibiX } from '../chibiAssets.js';
+import { CHIBI_IDLE_SHEETS, shouldFlipChibiX } from '../chibiAssets.js';
 
 const STATUS_SHORT_LABEL: Record<string, { label: string; color: string }> = {
   stun: { label: '晕', color: '#f59e0b' },
@@ -27,7 +27,9 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
   public homeY: number;
 
   private footShadow: Phaser.GameObjects.Ellipse;
-  private sprite: Phaser.GameObjects.Image;
+  private sprite: Phaser.GameObjects.Sprite | Phaser.GameObjects.Image;
+  private hasIdleAnim = false;
+  private idleAnimKey?: string;
   private activeRing: Phaser.GameObjects.Ellipse;
   private targetRing: Phaser.GameObjects.Ellipse;
   private chargeAura: Phaser.GameObjects.Ellipse;
@@ -146,11 +148,35 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       this.add(this.auraEmitter);
     }
 
-    this.sprite = scene.add.image(0, 0, resolvedKey);
-    if (hasHdSprite) {
+    const idleSheet = CHIBI_IDLE_SHEETS[unit.appearance.textureKey];
+    const hasIdleSheet = Boolean(idleSheet && scene.textures.exists(idleSheet.sheetKey));
+
+    if (hasIdleSheet && idleSheet) {
+      const spriteObj = scene.add.sprite(0, 0, idleSheet.sheetKey, 0);
+      const animKey = `${idleSheet.sheetKey}_loop`;
+      if (!scene.anims.exists(animKey)) {
+        const seq =
+          idleSheet.frameSequence && idleSheet.frameSequence.length > 0
+            ? idleSheet.frameSequence
+            : Array.from({ length: idleSheet.frameCount }, (_, i) => i);
+        scene.anims.create({
+          key: animKey,
+          frames: seq.map((frame) => ({ key: idleSheet.sheetKey, frame })),
+          frameRate: idleSheet.frameRate,
+          repeat: -1,
+        });
+      }
+      spriteObj.play(animKey);
+      this.sprite = spriteObj;
+      this.hasIdleAnim = true;
+      this.idleAnimKey = animKey;
+    } else {
+      this.sprite = scene.add.image(0, 0, resolvedKey);
+    }
+    if (hasHdSprite || hasIdleSheet) {
       this.sprite.setFlipX(this.spriteFlipX);
     }
-    const displayDim = (hasHdSprite ? 92 : 84) * this.unitScale;
+    const displayDim = (hasHdSprite || hasIdleSheet ? 92 : 84) * this.unitScale;
     this.baseDisplayDim = displayDim;
     this.sprite.setDisplaySize(displayDim, displayDim);
     this.add(this.sprite);
@@ -262,25 +288,27 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
     this.statusGroup = scene.add.container(0, barY - 14);
     this.add(this.statusGroup);
 
-    // 拟真生命感待机：呼吸伸缩 + 轻柔重心微倾摇摆 + 地面投影联动
+    // 拟真生命感待机：精灵表角色已自带帧动画，仅叠加极柔和投影联动；单图角色叠加呼吸伸缩与微倾摇摆
     const breatheDur = 900 + Math.floor(Math.random() * 260);
-    this.breatheTween = scene.tweens.add({
-      targets: this.sprite,
-      scaleY: this.sprite.scaleY * 1.048,
-      y: -3,
-      duration: breatheDur,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
-    this.swayTween = scene.tweens.add({
-      targets: this.sprite,
-      rotation: { from: -0.026, to: 0.026 },
-      duration: breatheDur * 1.45,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
+    if (!this.hasIdleAnim) {
+      this.breatheTween = scene.tweens.add({
+        targets: this.sprite,
+        scaleY: this.sprite.scaleY * 1.048,
+        y: -3,
+        duration: breatheDur,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+      this.swayTween = scene.tweens.add({
+        targets: this.sprite,
+        rotation: { from: -0.026, to: 0.026 },
+        duration: breatheDur * 1.45,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
     this.shadowTween = scene.tweens.add({
       targets: this.footShadow,
       scaleX: 0.92,
@@ -397,6 +425,9 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       this.swayTween?.pause();
       this.shadowTween?.pause();
       this.auraEmitter?.stop();
+      if (this.hasIdleAnim && this.sprite instanceof Phaser.GameObjects.Sprite) {
+        this.sprite.anims.pause();
+      }
     } else {
       this.setAlpha(1);
       this.sprite.clearTint();
@@ -404,6 +435,13 @@ export class ChibiUnit extends Phaser.GameObjects.Container {
       this.swayTween?.resume();
       this.shadowTween?.resume();
       this.auraEmitter?.start();
+      if (this.hasIdleAnim && this.sprite instanceof Phaser.GameObjects.Sprite && this.idleAnimKey) {
+        if (this.sprite.anims.isPaused) {
+          this.sprite.anims.resume();
+        } else if (!this.sprite.anims.isPlaying) {
+          this.sprite.play(this.idleAnimKey);
+        }
+      }
     }
   }
 

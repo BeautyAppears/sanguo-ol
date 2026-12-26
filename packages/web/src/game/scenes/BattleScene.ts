@@ -1,6 +1,6 @@
 import { pickBattleOpeningBanter, type BattleEvent, type BattleState } from '@sanguo/core';
 import Phaser from 'phaser';
-import { READY_CHIBI_KEYS } from '../chibiAssets.js';
+import { CHIBI_IDLE_SHEETS, READY_CHIBI_KEYS } from '../chibiAssets.js';
 import { applyRetinaCamera, getLogicalSize } from '../config.js';
 import { battleBus, type PlayBatchPayload } from '../eventBus.js';
 import { soundEngine } from '../soundEngine.js';
@@ -206,8 +206,18 @@ export class BattleScene extends Phaser.Scene {
           .filter((key) => READY_CHIBI_KEYS.has(key) && !this.textures.exists(key)),
       ),
     );
+    const missingSheets = Array.from(
+      new Set(
+        state.units
+          .map((u) => u.appearance.textureKey)
+          .filter((key) => {
+            const sheet = CHIBI_IDLE_SHEETS[key];
+            return Boolean(sheet && !this.textures.exists(sheet.sheetKey));
+          }),
+      ),
+    );
 
-    if (missingKeys.length === 0) {
+    if (missingKeys.length === 0 && missingSheets.length === 0) {
       this.rebuildOrSyncUnits(state);
       battleBus.emit('phaser:battleSynced', state.battleId);
       return;
@@ -215,6 +225,15 @@ export class BattleScene extends Phaser.Scene {
 
     for (const key of missingKeys) {
       this.load.image(key, `/assets/chibi/${key}.webp`);
+    }
+    for (const key of missingSheets) {
+      const sheet = CHIBI_IDLE_SHEETS[key];
+      if (sheet) {
+        this.load.spritesheet(sheet.sheetKey, sheet.url, {
+          frameWidth: sheet.frameWidth,
+          frameHeight: sheet.frameHeight,
+        });
+      }
     }
     this.load.once(Phaser.Loader.Events.COMPLETE, () => {
       if (!this.scene || !this.scene.isActive()) return;

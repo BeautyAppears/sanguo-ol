@@ -1,6 +1,6 @@
 import { HERO_CLASSES, UNIT_TEMPLATES, type ChibiAppearance } from '@sanguo/core';
 import Phaser from 'phaser';
-import { READY_CHIBI_KEYS } from '../chibiAssets.js';
+import { CHIBI_IDLE_SHEETS, READY_CHIBI_KEYS } from '../chibiAssets.js';
 import { drawChibiToCanvas } from '../chibiRenderer.js';
 import { applyRetinaCamera } from '../config.js';
 
@@ -65,6 +65,13 @@ export class BootScene extends Phaser.Scene {
     for (const key of keysToLoad) {
       if (!this.textures.exists(key)) {
         this.load.image(key, `/assets/chibi/${key}.webp`);
+      }
+      const sheet = CHIBI_IDLE_SHEETS[key];
+      if (sheet && !this.textures.exists(sheet.sheetKey)) {
+        this.load.spritesheet(sheet.sheetKey, sheet.url, {
+          frameWidth: sheet.frameWidth,
+          frameHeight: sheet.frameHeight,
+        });
       }
     }
 
